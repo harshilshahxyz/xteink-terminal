@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install X4 Pro Terminal</title>
+<meta name="description" content="Notes, tasks, a timer, AI answers and Python on the Xteink X4 Pro's e-ink screen. Install it from your browser.">
+<meta property="og:title" content="X4 Pro Terminal">
+<meta property="og:description" content="Notes, tasks, a timer, AI answers and Python on the Xteink X4 Pro's e-ink screen. Install it from your browser.">
+<meta property="og:image" content="hero.jpg">
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+:root{--bg:#fafaf8;--ink:#111;--mute:#5d5d5a;--faint:#8b8b87;--line:#deded9;--card:#fff;--warn:#fff7e0;--warnline:#ecd89a}
+@media (prefers-color-scheme:dark){:root{--bg:#141413;--ink:#f2f2ee;--mute:#a9a9a3;--faint:#7d7d78;--line:#33332f;--card:#1c1c1a;--warn:#2a2512;--warnline:#5c4f22}}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif}
+main{max-width:760px;margin:0 auto;padding:56px 24px 72px}
+h1{font-size:40px;line-height:1.1;letter-spacing:-.02em;margin:0 0 12px}
+h2{font-size:21px;margin:44px 0 14px;letter-spacing:-.01em}
+p{margin:0 0 14px}
+.lede{font-size:20px;color:var(--mute);max-width:620px}
+.hero{display:block;width:100%;height:auto;border:1px solid var(--line);margin:26px 0 0}
+a{color:inherit;text-underline-offset:3px}
+code{font:15px/1.4 ui-monospace,"JetBrains Mono",Menlo,monospace;background:var(--card);border:1px solid var(--line);padding:1px 6px}
+.install{margin-top:28px;display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:22px;border:1px solid var(--ink);background:var(--card)}
+.install .meta{color:var(--mute);font-size:15px}
+.btn{appearance:none;border:0;background:var(--ink);color:var(--bg);font-family:inherit;font-weight:600;font-size:18px;line-height:1;padding:17px 30px;cursor:pointer}
+/* Until the installer script loads, show only the button. */
+esp-web-install-button:not(:defined) [slot=unsupported],esp-web-install-button:not(:defined) [slot=not-allowed]{display:none}
+.btn:hover{opacity:.88}
+.btn:focus-visible{outline:3px solid var(--faint);outline-offset:3px}
+.msg{font-size:16px}
+.note{padding:16px 18px;background:var(--warn);border:1px solid var(--warnline);margin:22px 0 0;font-size:16px}
+.note p:last-child{margin:0}
+ol.steps{list-style:none;counter-reset:s;padding:0;margin:0}
+ol.steps li{counter-increment:s;position:relative;padding:0 0 18px 46px}
+ol.steps li::before{content:counter(s);position:absolute;left:0;top:0;width:30px;height:30px;border:1.5px solid var(--ink);border-radius:50%;display:grid;place-items:center;font-weight:600;font-size:15px}
+ol.steps b{font-weight:600}
+ul{padding-left:22px;margin:0 0 14px}
+li{margin-bottom:6px}
+footer{margin-top:56px;padding-top:20px;border-top:1px solid var(--line);color:var(--faint);font-size:14.5px}
+footer a{color:var(--mute)}
+@media (max-width:560px){main{padding:36px 18px 56px}h1{font-size:32px}.lede{font-size:18px}}
+</style>
+</head>
+<body>
+<main>
+ <h1>X4 Pro Terminal</h1>
+ <p class="lede">Notes, a to-do list, a timer, AI answers and Python on your Xteink X4 Pro's e-ink screen. You type on any browser, and it shows up on the reader. It also uses the reader's touchscreen and frontlight.</p>
+ <div class="install">
+  <esp-web-install-button manifest="manifest.json">
+   <button slot="activate" class="btn">Install on my X4 Pro</button>
+   <span slot="unsupported" class="msg"><b>This browser can't reach USB devices.</b> Open this page in Chrome or Edge on a computer.</span>
+   <span slot="not-allowed" class="msg">Open this page over https to install.</span>
+  </esp-web-install-button>
+  <span class="meta" id="ver">Free and open source. Takes about a minute.</span>
+ </div>
+ <img class="hero" src="hero.jpg" alt="A laptop with the control page open, next to an Xteink X4 Pro showing the same text on its e-ink screen">
+
+ <div class="note">
+  <p><b>This replaces the reader's current firmware</b> (CrossPoint or the stock firmware). Your books on the SD card aren't touched. To be able to go back exactly as it was, <a href="https://github.com/harshilshahxyz/xteink-terminal/blob/main/native-firmware/x4pro-terminal/README.md#2-connect-the-reader-and-back-up-its-firmware">make a backup first</a>. You can also reinstall CrossPoint later with its own flash tools.</p>
+ </div>
+
+ <h2>How to install</h2>
+ <ol class="steps">
+  <li><b>Use Chrome or Edge on a computer</b> (Mac, Windows, Linux or a Chromebook). Safari, Firefox and phones can't flash firmware.</li>
+  <li><b>Plug the reader in</b> with a USB-C cable that carries data. If it's showing a USB drive or file transfer screen, go back to its home screen first.</li>
+  <li><b>Click Install</b> and pick <b>USB JTAG/serial debug unit</b> from the list. Tick <b>Erase device</b> the first time.</li>
+  <li><b>Connect it to Wi-Fi.</b> When it restarts, the reader asks you to join the <code>X4-Terminal-Setup</code> network from your phone or computer. Pick your home Wi-Fi there.</li>
+  <li><b>Open <code>http://x4pro.local</code></b> on any device on the same Wi-Fi. If that name doesn't work on your network, use the address shown on the reader.</li>
+ </ol>
+
+ <h2>Updating</h2>
+ <p>Come back to this page and click Install again. <b>Leave Erase device unticked</b> to keep your notes, tasks, settings and Wi-Fi.</p>
+
+ <h2>If the reader doesn't show up in the list</h2>
+ <ul>
+  <li><b>Wake it up.</b> When this firmware turns the reader off, its USB connection goes too. Press the power button.</li>
+  <li><b>Try another cable or port.</b> Some USB-C cables only charge. Plug straight into the computer, not a hub.</li>
+  <li><b>Force flashing mode.</b> Unplug, hold the <b>Left</b> button, plug back in and tap <b>Power</b>, then keep holding Left for two more seconds. When it's done, tap Power to start the new firmware.</li>
+ </ul>
+
+ <footer>
+  <p>Built on the <a href="https://github.com/maddiedreese/xteink-terminal">xteink-terminal</a> project by Maddie (@maddiedreese) and the FreeInk SDK. Not affiliated with Xteink. Source, docs and the full feature list are on <a href="https://github.com/harshilshahxyz/xteink-terminal">GitHub</a>.</p>
+ </footer>
+</main>
+<script>
+fetch('manifest.json').then(r=>r.json()).then(m=>{
+ if(m.version)document.getElementById('ver').textContent='Version '+m.version+'. Free and open source. Takes about a minute.';
+}).catch(()=>{});
+</script>
+</body>
+</html>

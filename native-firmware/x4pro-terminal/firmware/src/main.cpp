@@ -1447,7 +1447,11 @@ bool readJsonBody(JsonDocument& doc) {
     return true;
 }
 
-void handleRoot() { server.send(200, "text/html", INDEX_HTML); }
+void handleRoot() {
+    // Always fetch a fresh page, so a new firmware's page shows up without a hard refresh.
+    server.sendHeader("Cache-Control", "no-cache");
+    server.send(200, "text/html", INDEX_HTML);
+}
 
 void handleFavicon() { server.send(204, "text/plain", ""); }
 

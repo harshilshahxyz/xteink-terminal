@@ -60,7 +60,11 @@ The two devices aren't interchangeable. The X4 Pro has a different chip, differe
 
 > **X4 Pro status: working on hardware**, tested on one unit (UC8279 screen) including touch. Units with the SSD1677 or UC8179 screen haven't been confirmed yet. Run the touch test once (Menu → Touch test). If you try a different batch or touch misbehaves, please open an issue.
 
-## Quick start (X4 Pro, macOS)
+## Install from your browser (X4 Pro)
+
+**[harshilshahxyz.github.io/xteink-terminal](https://harshilshahxyz.github.io/xteink-terminal/)**: plug the reader into a computer, open that page in Chrome or Edge, and click Install. No tools to set up. It's rebuilt from `main` on every change, and running it again updates the reader without erasing your notes.
+
+## Quick start from source (X4 Pro, macOS)
 
 > **Back up first.** Flashing replaces CrossPoint. The [full guide](native-firmware/x4pro-terminal/README.md) shows how to save your current firmware, with one command, and how to restore it.
 

@@ -54,3 +54,50 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*.bin
+
+  # One-click browser installer (ESP Web Tools) on GitHub Pages, rebuilt from main.
+  # Needs Settings > Pages > Source: "GitHub Actions" once.
+  web-installer:
+    name: Publish web installer
+    needs: [host-test, firmware]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: x4pro-terminal-firmware
+          path: dist
+      - name: Assemble the site
+        run: |
+          mkdir site
+          cp web-installer/* site/
+          cp dist/x4pro-terminal-factory.bin site/
+          VERSION="$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"
+          cat > site/manifest.json <<EOF
+          {
+            "name": "X4 Pro Terminal",
+            "version": "${VERSION}",
+            "new_install_prompt_erase": true,
+            "builds": [
+              {
+                "chipFamily": "ESP32-S3",
+                "parts": [{ "path": "x4pro-terminal-factory.bin", "offset": 0 }]
+              }
+            ]
+          }
+          EOF
+          python3 -m json.tool site/manifest.json
+          ls -l site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4

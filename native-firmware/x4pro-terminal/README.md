@@ -76,6 +76,8 @@ The original `mac-bridge/x4_tmux_bridge.py` still works unchanged. It sends term
 
 ## Setup on a Mac
 
+> **Easier:** [install from your browser](https://harshilshahxyz.github.io/xteink-terminal/) in Chrome or Edge, with nothing to set up. The steps below are for building it yourself, and for making a backup first.
+
 ### 1. Install the tools and get the code
 
 PlatformIO needs Python 3.10–3.14. Homebrew's `platformio` runs on Python 3.15, which the ESP32 platform rejects, so install it in a Python 3.13 virtual environment:
