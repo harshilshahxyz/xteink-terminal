@@ -42,7 +42,7 @@ The reader joins your Wi-Fi and serves a control page at **http://x4pro.local**.
 ### The control page
 
 <p align="center">
-  <img src="docs/media/control-page.png" width="820" alt="Control page with Notes, Tasks, Timer, Python and Ask tabs, a to-do list, and a sidebar showing a live mirror of the reader's screen plus display settings">
+  <img src="docs/media/control-page.png" width="820" alt="Control page on the Python tab: a two_sum function in the editor, and the sidebar mirror showing the same code on the reader with the clock and battery bar">
 </p>
 
 The sidebar's **reader mirror** shows the exact image on the e-ink screen, sent by the reader itself. Below it you can change the font (Sans, Serif or JetBrains Mono), the size (S to Huge) and sign mode, and see the battery and Wi-Fi status or turn the reader off. Light and dark themes are included, and it works on phones.
