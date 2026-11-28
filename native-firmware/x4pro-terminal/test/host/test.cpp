@@ -10,8 +10,12 @@ int digitalRead(int) { return HIGH; }
 size_t Print::print(const String& s) { return write(s.c_str()); }
 size_t Print::println(const String& s) { return println(s.c_str()); }
 
+static void dumpCanvas(const char* name);
 static void dump(const char* name) {
     render();
+    dumpCanvas(name);
+}
+static void dumpCanvas(const char* name) {
     char path[128]; snprintf(path, sizeof path, "out/%s.pgm", name);
     FILE* f = fopen(path, "wb"); fprintf(f, "P5\n%d %d\n255\n", W, H);
     const uint8_t* b = canvas.getBuffer();
@@ -270,6 +274,10 @@ int main() {
     try { powerOff("Battery low"); } catch (int c) { assert(c == 42); }  // never on low battery
     assert(FrontlightManager::parked == parkedBefore + 2);  // the light is forced off for sleep
     sleepingRender = false;
+
+    // Wi-Fi setup screen (drawn straight to the panel by showMessage).
+    showMessage("WiFi setup", "Join this network:", AP_NAME);
+    dumpCanvas("24-wifi-setup");
 
     fprintf(stderr, "ALL CHECKS PASSED (refreshes=%d, full=%d)\n", display.refreshes, display.fullRefreshes);
 }
