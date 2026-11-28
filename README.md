@@ -1,6 +1,8 @@
 # XTeInk Terminal
 
-Turn an Xteink X4 or X4 Pro e-reader into a small Wi-Fi e-ink screen for your words. Type in a browser and it shows up on the reader. Or mirror a terminal window from your computer.
+[![X4 Pro firmware](https://github.com/harshilshahxyz/xteink-terminal/actions/workflows/x4pro.yml/badge.svg)](https://github.com/harshilshahxyz/xteink-terminal/actions/workflows/x4pro.yml)
+
+Turn an Xteink X4 or X4 Pro e-reader into a small Wi-Fi e-ink screen. Type notes, keep a to-do list, or ask Claude from any browser, and it all shows up on the reader. You can also mirror a terminal window from your computer.
 
 <p align="center">
   <img src="docs/media/hero.jpg" width="640" alt="Typing on a MacBook in the browser; the words WE OUT HERE appear on the X4 Pro e-ink screen beside it">
@@ -17,10 +19,10 @@ Turn an Xteink X4 or X4 Pro e-reader into a small Wi-Fi e-ink screen for your wo
 
 ## Pick your device
 
-| Device | Chip | Firmware | Typing page | Ask Claude | tmux mirror |
-|---|---|---|---|---|---|
-| **Xteink X4 Pro** | ESP32-S3 | [`native-firmware/x4pro-terminal`](native-firmware/x4pro-terminal/README.md) | ✓ | ✓ | ✓ |
-| **Xteink X4** (original) | ESP32-C3 | [`native-firmware/x4-terminal`](native-firmware/x4-terminal/README.md) | — | — | ✓ |
+| Device | Chip | Firmware | Notes & tasks | Ask Claude | Clock & battery | tmux mirror |
+|---|---|---|---|---|---|---|
+| **Xteink X4 Pro** | ESP32-S3 | [`native-firmware/x4pro-terminal`](native-firmware/x4pro-terminal/README.md) | ✓ | ✓ | ✓ | ✓ |
+| **Xteink X4** (original) | ESP32-C3 | [`native-firmware/x4-terminal`](native-firmware/x4-terminal/README.md) | — | — | — | ✓ |
 
 The two devices aren't interchangeable. The X4 Pro has a different chip, different screen wiring, and a screen controller that varies by production batch, so each one needs its own firmware.
 
@@ -28,20 +30,27 @@ The two devices aren't interchangeable. The X4 Pro has a different chip, differe
 
 ## How it works
 
-The reader joins your Wi-Fi and runs a tiny web server. Everything else stays on your computer.
+The reader joins your Wi-Fi and serves a control page at **http://x4pro.local**. Everything you'd want to type stays on your computer or phone. The reader just shows it.
 
-- **Typing page (X4 Pro).** Open `http://<reader-ip>/` in any browser and type. The text streams to the e-ink screen as you type, with your choice of font and size.
-- **Ask Claude (X4 Pro).** Ask a question on the same page and the answer streams onto the reader. It uses your own API key, called straight from your browser.
-- **Terminal mirror (both devices).** Run a terminal inside `tmux`. A small Python bridge (`mac-bridge/x4_tmux_bridge.py`) sends the pane to the reader whenever it changes.
+- **Notes:** type in the browser and the text streams to the e-ink screen. It's saved on the reader.
+- **Tasks:** a to-do list you manage from the page, shown on the reader as a checklist.
+- **Ask Claude:** answers stream onto the reader, with web search for current info. It uses your own API key, called from your browser.
+- **Clock and battery:** a status bar with the date, time and charge. A hardware clock keeps time while the reader is off.
+- **Power off:** your list stays on screen with no power, because that's how e-ink works.
+- **Terminal mirror:** a Python bridge (`mac-bridge/x4_tmux_bridge.py`) sends a `tmux` pane to the reader. This works on both devices.
 
-E-ink isn't instant. Fast updates take a fraction of a second, and full refreshes take about 1.7 seconds.
+<p align="center">
+  <img src="docs/media/screens/tasks.png" width="300" alt="To-do list with clock and battery bar">
+  <img src="docs/media/screens/off.png" width="300" alt="Reader turned off, still showing the to-do list">
+</p>
 
 ## Quick start (X4 Pro)
 
 ```sh
-git clone --recursive https://github.com/harshilshahxyz/xteink-terminal.git
-cd xteink-terminal/native-firmware/x4pro-terminal/firmware
-pio run
+git clone https://github.com/harshilshahxyz/xteink-terminal.git
+cd xteink-terminal && git submodule update --init freeink-sdk
+cd native-firmware/x4pro-terminal/firmware
+pio run -t upload --upload-port /dev/cu.usbmodemXXXX
 ```
 
 For backup, flashing, Wi-Fi setup and getting back to CrossPoint, follow the full guide in [`native-firmware/x4pro-terminal`](native-firmware/x4pro-terminal/README.md).
@@ -51,6 +60,7 @@ For backup, flashing, Wi-Fi setup and getting back to CrossPoint, follow the ful
 ```
 native-firmware/
   x4pro-terminal/   X4 Pro firmware (ESP32-S3, FreeInk SDK)
+    test/host/      Compiles the firmware on your computer and renders its screens
   x4-terminal/      Original X4 firmware (ESP32-C3, GxEPD2)
 mac-bridge/         tmux → reader bridge (works with both)
 freeink-sdk/        Hardware layer for the X4 Pro (git submodule)

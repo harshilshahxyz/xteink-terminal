@@ -1,0 +1,56 @@
+name: X4 Pro firmware
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  host-test:
+    name: Host test (logic + rendered screens)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ffmpeg (for PNG output)
+        run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+      - name: Run host test
+        run: native-firmware/x4pro-terminal/test/host/run.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rendered-screens
+          path: native-firmware/x4pro-terminal/test/host/out
+
+  firmware:
+    name: Build firmware
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the FreeInk SDK (only what the build needs)
+        run: git submodule update --init --depth 1 freeink-sdk
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('native-firmware/x4pro-terminal/firmware/platformio.ini') }}
+      - name: Install PlatformIO
+        run: pip install platformio
+      - name: Build
+        run: pio run -d native-firmware/x4pro-terminal/firmware
+      - name: Collect binaries
+        run: |
+          mkdir dist
+          B=native-firmware/x4pro-terminal/firmware/.pio/build/x4pro
+          cp $B/firmware.factory.bin dist/x4pro-terminal-factory.bin
+          cp $B/firmware.bin dist/x4pro-terminal-app.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: x4pro-terminal-firmware
+          path: dist
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.bin

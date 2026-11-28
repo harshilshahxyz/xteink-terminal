@@ -3,24 +3,26 @@
  *
  * Port of maddiedreese/xteink-terminal to the Xteink X4 Pro (ESP32-S3).
  *
- * Ways to put text on the e-ink screen:
- *   1. Open http://<device-ip>/ and type. Text streams to the reader as you type.
- *   2. Ask Claude from the same page. The browser calls the API with your own
- *      key and streams the answer onto the reader. The key never touches the device.
- *   3. Run the original tmux bridge (mac-bridge/x4_tmux_bridge.py), which
- *      POSTs terminal frames to /frame. Protocol unchanged.
+ * Open http://x4pro.local/ (or the device IP) in a browser:
+ *   - Notes: type and it streams to the reader. Saved on the device.
+ *   - Tasks: a to-do list kept on the device, shown as a checklist.
+ *   - Ask:   Claude answers onto the screen (browser-side call, your own key).
+ * The original tmux bridge still works via POST /frame.
  *
- * Display bring-up goes through the FreeInk SDK, which holds the X4 Pro's
- * confirmed pinout and picks the right panel driver (SSD1677 / UC8179 /
- * UC8279) for this unit's production batch.
+ * Reader extras: status bar with date, time and battery; the hardware RTC keeps
+ * time while off; power off from the page or by holding the power button.
  *
- * Buttons: Right = full refresh (clears ghosting). Left = next text size.
+ * Buttons:
+ *   Power  short: switch Notes / Tasks     hold 1.5 s: power off (press to wake)
+ *   Right  short: full refresh (clears ghosting)
+ *   Left   short: next text size           hold 1 s: show connection info
  */
 
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WiFiManager.h>
 #include <WebServer.h>
+#include <ESPmDNS.h>
 #include <Preferences.h>
 #include <ArduinoJson.h>
 #include <Adafruit_GFX.h>
@@ -36,9 +38,17 @@
 #include <Fonts/FreeMono12pt7b.h>
 #include <Fonts/FreeMono18pt7b.h>
 #include <Fonts/FreeMono24pt7b.h>
+#include <time.h>
+#include <sys/time.h>
+#include <esp_sntp.h>
+#include <esp_sleep.h>
+#include <driver/gpio.h>
 #include <BoardConfig.h>
 #include <EInkDisplay.h>
 #include <XteinkDetect.h>
+#include <BatteryMonitor.h>
+#include <Rtc.h>
+#include <PowerManager.h>
 
 #include "index_html.h"
 
@@ -47,13 +57,23 @@
 // ============================================================================
 
 const char* AP_NAME = "X4-Terminal-Setup";
+const char* HOSTNAME = "x4pro";  // http://x4pro.local
 const int HTTP_PORT = 80;
 
-// X4 Pro buttons (active-low, from the FreeInk X4 Pro profile).
+// X4 Pro buttons, all active-low (FreeInk X4 Pro profile, confirmed on hardware).
 // Left (GPIO0) is also the boot strap: holding it while powering on enters
 // the ESP32-S3 download mode.
 #define BTN_LEFT 0
 #define BTN_RIGHT 7
+#define BTN_POWER 3
+
+const unsigned long POWER_HOLD_MS = 1500;
+const unsigned long INFO_HOLD_MS = 1000;
+const uint8_t LOW_BATTERY_OFF_PCT = 3;
+
+// NVS strings top out around 4000 bytes; stay under it.
+const size_t MAX_SAVED_BYTES = 3800;
+const uint8_t MAX_TODOS = 40;
 
 // ============================================================================
 // DISPLAY
@@ -89,6 +109,7 @@ struct Style {
     uint8_t size = 1;  // 0..4, "m" by default
     bool center = false;
     bool invert = false;
+    bool statusBar = true;
 } style;
 
 const GFXfont* styleFont() { return FONTS[style.family][min<int>(style.size, 3)]; }
@@ -96,6 +117,7 @@ uint8_t styleScale() { return style.size >= 4 ? 2 : 1; }  // "huge" = 24pt x2
 
 const int16_t MARGIN_X = 28;
 const int16_t MARGIN_Y = 22;
+const int16_t BAR_H = 36;
 
 // ============================================================================
 // STATE
@@ -103,11 +125,23 @@ const int16_t MARGIN_Y = 22;
 
 WebServer server(HTTP_PORT);
 Preferences prefs;
+Rtc rtc;
+BatteryMonitor* battery = nullptr;
 
-enum Mode : uint8_t { WAITING, TEXT, TERMINAL };
+enum Mode : uint8_t { WAITING, NOTES, TODO, ANSWER, TERMINAL };
+const char* const MODE_NAMES[] = {"waiting", "notes", "todo", "answer", "terminal"};
 Mode mode = WAITING;
 
-String text;  // TEXT mode content
+String notes;   // persisted
+String answer;  // transient text (Ask Claude); not persisted
+
+struct Todo {
+    String text;
+    bool done = false;
+};
+Todo todos[MAX_TODOS];
+uint8_t todoCount = 0;
+String todosJson = "[]";  // canonical copy, persisted
 
 // TERMINAL mode content (tmux bridge): fixed grid, built-in 6x8 font at 2x.
 const uint8_t TERM_SCALE = 2;
@@ -121,24 +155,59 @@ int16_t termCursorX = -1, termCursorY = -1;
 bool dirty = true;
 bool fullRefreshNeeded = true;
 bool displayReady = false;
+bool sleepingRender = false;  // render the "off" footer instead of the clock
+const char* sleepNote = nullptr;
 uint16_t fastCount = 0;
 unsigned long lastFrameAt = 0;
-const uint16_t FULL_REFRESH_EVERY = 30;  // fast refreshes before a ghost-clearing full one
+const uint16_t FULL_REFRESH_EVERY = 40;  // fast refreshes before a ghost-clearing full one
+
+unsigned long notesChangedAt = 0;
+bool notesUnsaved = false;
+bool powerOffRequested = false;
+unsigned long powerOffAt = 0;
+
+// Time: system clock holds UTC; the offset comes from the browser.
+int16_t tzOffsetMin = 0;
+bool clock24 = false;
+volatile bool ntpJustSynced = false;
+int lastDrawnMinute = -1;
+
+struct BatteryState {
+    bool known = false;
+    uint8_t pct = 0;
+    bool charging = false;
+    unsigned long readAt = 0;
+    uint8_t lowReads = 0;  // consecutive readings at or below the cutoff
+} batt;
 
 const unsigned long WIFI_CHECK_INTERVAL = 180000;
 unsigned long lastWiFiCheck = 0;
 
 // ============================================================================
-// SETTINGS
+// SETTINGS & PERSISTENCE
 // ============================================================================
 
-void loadStyle() {
+void parseTodos(const String& json);
+
+void loadState() {
     prefs.begin("x4term", true);
     style.family = min<int>(prefs.getUChar("family", SANS), 2);
     style.size = min<int>(prefs.getUChar("size", 1), SIZE_COUNT - 1);
     style.center = prefs.getBool("center", false);
     style.invert = prefs.getBool("invert", false);
+    style.statusBar = prefs.getBool("bar", true);
+    tzOffsetMin = prefs.getShort("tz", 0);
+    clock24 = prefs.getBool("clock24", false);
+    notes = prefs.getString("notes", "");
+    String tj = prefs.getString("todos", "[]");
+    uint8_t savedMode = prefs.getUChar("mode", NOTES);
     prefs.end();
+
+    parseTodos(tj);
+    if (savedMode == TODO) mode = TODO;
+    else if (notes.length() > 0) mode = NOTES;
+    else if (todoCount > 0) mode = TODO;
+    else mode = WAITING;
 }
 
 void saveStyle() {
@@ -147,13 +216,141 @@ void saveStyle() {
     prefs.putUChar("size", style.size);
     prefs.putBool("center", style.center);
     prefs.putBool("invert", style.invert);
+    prefs.putBool("bar", style.statusBar);
     prefs.end();
+}
+
+void saveMode() {
+    if (mode != NOTES && mode != TODO) return;
+    prefs.begin("x4term", false);
+    prefs.putUChar("mode", mode);
+    prefs.end();
+}
+
+void saveNotes() {
+    prefs.begin("x4term", false);
+    prefs.putString("notes", notes);
+    prefs.end();
+    notesUnsaved = false;
+}
+
+void saveTodos() {
+    prefs.begin("x4term", false);
+    prefs.putString("todos", todosJson);
+    prefs.end();
+}
+
+void saveTime() {
+    prefs.begin("x4term", false);
+    prefs.putShort("tz", tzOffsetMin);
+    prefs.putBool("clock24", clock24);
+    prefs.end();
+}
+
+void requestRedraw(bool full = false) {
+    dirty = true;
+    if (full) fullRefreshNeeded = true;
 }
 
 void styleChanged() {
     saveStyle();
-    fullRefreshNeeded = true;
-    dirty = true;
+    requestRedraw(true);
+}
+
+// ============================================================================
+// TIME
+// ============================================================================
+
+bool timeValid() { return time(nullptr) > 1700000000; }  // after Nov 2023
+
+bool localNow(struct tm& out) {
+    if (!timeValid()) return false;
+    time_t t = time(nullptr) + (time_t)tzOffsetMin * 60;
+    gmtime_r(&t, &out);
+    return true;
+}
+
+// Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm).
+int64_t daysFromCivil(int y, unsigned m, unsigned d) {
+    y -= m <= 2;
+    const int era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = (unsigned)(y - era * 400);
+    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return (int64_t)era * 146097 + (int64_t)doe - 719468;
+}
+
+void setSystemTime(time_t utc) {
+    timeval tv{utc, 0};
+    settimeofday(&tv, nullptr);
+}
+
+// The RTC holds local wall-clock time.
+void writeRtcFromSystem() {
+    struct tm lt;
+    if (!rtc.present() || !localNow(lt)) return;
+    Rtc::DateTime dt;
+    dt.year = lt.tm_year + 1900;
+    dt.month = lt.tm_mon + 1;
+    dt.day = lt.tm_mday;
+    dt.hour = lt.tm_hour;
+    dt.minute = lt.tm_min;
+    dt.second = lt.tm_sec;
+    dt.weekday = lt.tm_wday;
+    rtc.set(dt);
+}
+
+void loadTimeFromRtc() {
+    Rtc::DateTime dt;
+    if (!rtc.present() || !rtc.now(dt) || dt.year < 2024) return;
+    int64_t local = daysFromCivil(dt.year, dt.month, dt.day) * 86400 + dt.hour * 3600 + dt.minute * 60 + dt.second;
+    setSystemTime((time_t)(local - (int64_t)tzOffsetMin * 60));
+}
+
+void onNtpSync(struct timeval*) { ntpJustSynced = true; }
+
+const char* const DAY_NAMES[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+const char* const MONTH_NAMES[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+
+String formatDate(const struct tm& t) {
+    char buf[24];
+    snprintf(buf, sizeof(buf), "%s, %s %d", DAY_NAMES[t.tm_wday], MONTH_NAMES[t.tm_mon], t.tm_mday);
+    return String(buf);
+}
+
+String formatTime(const struct tm& t) {
+    char buf[12];
+    if (clock24) {
+        snprintf(buf, sizeof(buf), "%02d:%02d", t.tm_hour, t.tm_min);
+    } else {
+        int h = t.tm_hour % 12;
+        if (h == 0) h = 12;
+        snprintf(buf, sizeof(buf), "%d:%02d %s", h, t.tm_min, t.tm_hour < 12 ? "AM" : "PM");
+    }
+    return String(buf);
+}
+
+// ============================================================================
+// BATTERY
+// ============================================================================
+
+void readBattery(bool force = false) {
+    if (!battery) return;
+    if (!force && batt.readAt && millis() - batt.readAt < 60000) return;
+    BatteryMonitor::Status s = battery->readStatus();
+    bool wasKnown = batt.known;
+    uint8_t oldPct = batt.pct;
+    bool oldChg = batt.charging;
+    batt.known = s.percentageKnown;
+    batt.pct = min<int>(s.percentage, 100);
+    batt.charging = s.chargingKnown && s.charging;
+    batt.readAt = millis();
+    if (batt.known && !batt.charging && batt.pct <= LOW_BATTERY_OFF_PCT) batt.lowReads++;
+    else batt.lowReads = 0;
+    if (style.statusBar && (wasKnown != batt.known || oldPct != batt.pct || oldChg != batt.charging)) {
+        requestRedraw();
+    }
 }
 
 // ============================================================================
@@ -173,6 +370,7 @@ String cleanText(const String& input) {
     s.replace("\xE2\x80\x93", "-");
     s.replace("\xE2\x80\xA6", "...");
     s.replace("\xE2\x80\xA2", "*");
+    s.replace("\xC2\xB0", " deg");
     // Drop any remaining non-ASCII bytes so they don't render as garbage.
     String out;
     out.reserve(s.length());
@@ -183,7 +381,7 @@ String cleanText(const String& input) {
     return out;
 }
 
-// Width in pixels by summing glyph advances for the canvas's current font.
+// Width in pixels by summing glyph advances for the current font.
 // Unlike getTextBounds this counts trailing spaces, so the caret moves on space.
 const GFXfont* measureFont = nullptr;
 uint8_t measureScale = 1;
@@ -208,10 +406,10 @@ int16_t textWidth(const String& s) {
     return (int16_t)min<int32_t>(w * measureScale, 32000);
 }
 
-// Word-wrap `src` to `maxWidth` pixels with the canvas's current font. Writes
-// at most `maxLines` lines into `lines`, keeping the newest ones so the typing
-// point stays visible. Returns the number of lines written.
-uint8_t wrapText(const String& src, int16_t maxWidth, String* lines, uint8_t maxLines) {
+// Word-wrap `src` to `maxWidth` pixels with the current font. Writes at most
+// `maxLines` lines into `lines`, keeping the newest ones when `keepEnd` (so the
+// typing point stays visible) or the first ones otherwise. Returns the count.
+uint8_t wrapText(const String& src, int16_t maxWidth, String* lines, uint8_t maxLines, bool keepEnd = true) {
     const uint8_t CAP = 80;
     static String buf[CAP];
     uint8_t count = 0;
@@ -231,7 +429,6 @@ uint8_t wrapText(const String& src, int16_t maxWidth, String* lines, uint8_t max
         String line;
         int i = 0;
         while (i < (int)para.length()) {
-            // Next word plus its trailing spaces.
             int j = i;
             while (j < (int)para.length() && para[j] != ' ') j++;
             while (j < (int)para.length() && para[j] == ' ') j++;
@@ -261,13 +458,13 @@ uint8_t wrapText(const String& src, int16_t maxWidth, String* lines, uint8_t max
             }
             i = j;
         }
-        push(line);  // last line of the paragraph (may be empty for blank lines)
+        push(line);
         if (nl < 0) break;
         start = nl + 1;
     }
 
-    uint8_t first = count > maxLines ? count - maxLines : 0;
-    uint8_t n = count - first;
+    uint8_t first = (keepEnd && count > maxLines) ? count - maxLines : 0;
+    uint8_t n = min<int>(count - first, maxLines);
     for (uint8_t k = 0; k < n; k++) lines[k] = buf[first + k];
     return n;
 }
@@ -279,39 +476,105 @@ uint8_t wrapText(const String& src, int16_t maxWidth, String* lines, uint8_t max
 uint16_t ink() { return style.invert ? 1 : 0; }
 uint16_t paper() { return style.invert ? 0 : 1; }
 
-void drawCentered(const char* s, int16_t y) {
-    canvas.setCursor(max<int>(MARGIN_X, (W - textWidth(String(s))) / 2), y);
+bool barVisible() { return style.statusBar && mode != TERMINAL; }
+int16_t contentTop() { return barVisible() ? BAR_H + 14 : MARGIN_Y; }
+
+void drawCentered(const String& s, int16_t y) {
+    canvas.setCursor(max<int>(MARGIN_X, (W - textWidth(s)) / 2), y);
     canvas.print(s);
+}
+
+void drawRight(const String& s, int16_t xRight, int16_t y) {
+    canvas.setCursor(xRight - textWidth(s), y);
+    canvas.print(s);
+}
+
+// Battery glyph with its right edge at xRight, vertically centered on yMid.
+// Returns the x of its left edge.
+int16_t drawBatteryIcon(int16_t xRight, int16_t yMid) {
+    const int16_t bw = 26, bh = 13, nub = 3;
+    int16_t x = xRight - bw - nub;
+    int16_t y = yMid - bh / 2;
+    canvas.drawRect(x, y, bw, bh, ink());
+    canvas.fillRect(x + bw, y + 4, nub, bh - 8, ink());
+    if (batt.known) {
+        int16_t fill = (bw - 4) * batt.pct / 100;
+        if (batt.pct > 0 && fill < 2) fill = 2;
+        canvas.fillRect(x + 2, y + 2, fill, bh - 4, ink());
+    }
+    if (batt.charging) {
+        // Lightning bolt to the left of the battery.
+        int16_t bx = x - 13, by = y - 2;
+        canvas.fillTriangle(bx + 6, by, bx, by + 9, bx + 5, by + 9, ink());
+        canvas.fillTriangle(bx + 4, by + 8, bx + 9, by + 8, bx + 3, by + 17, ink());
+        return bx;
+    }
+    return x;
+}
+
+void drawStatusBar() {
+    setFontBoth(&FreeSans9pt7b, 1);
+    canvas.setTextColor(ink());
+    const int16_t baseline = 24;
+    const int16_t yMid = 19;
+
+    struct tm lt;
+    bool haveTime = localNow(lt);
+
+    // Left: date, or the power-off notice.
+    String left;
+    if (sleepingRender) left = sleepNote ? sleepNote : "Off  -  press the power button to wake";
+    else if (haveTime) left = formatDate(lt);
+    else left = "x4pro.local";
+    canvas.setCursor(MARGIN_X, baseline);
+    canvas.print(left);
+
+    // Right: [time]  [bolt][battery] [pct]
+    int16_t x = W - MARGIN_X;
+    if (batt.known) {
+        String pct = String(batt.pct) + "%";
+        drawRight(pct, x, baseline);
+        x -= textWidth(pct) + 6;
+    }
+    x = drawBatteryIcon(x, yMid) - 16;
+    if (haveTime && !sleepingRender) {
+        drawRight(formatTime(lt), x, baseline);
+        lastDrawnMinute = lt.tm_min;
+    }
+
+    canvas.drawFastHLine(MARGIN_X, BAR_H, W - 2 * MARGIN_X, ink());
 }
 
 void drawWaiting() {
     canvas.setTextColor(ink());
     setFontBoth(&FreeSans24pt7b, 1);
-    drawCentered("X4 Pro Terminal", 150);
+    drawCentered("X4 Pro Terminal", 160);
     setFontBoth(&FreeSans12pt7b, 1);
-    drawCentered("Open this address in a browser and type:", 225);
+    drawCentered("Open one of these in a browser:", 225);
     setFontBoth(&FreeSans18pt7b, 1);
-    String url = "http://" + WiFi.localIP().toString();
-    drawCentered(url.c_str(), 285);
+    drawCentered(String("http://") + HOSTNAME + ".local", 285);
+    setFontBoth(&FreeSans12pt7b, 1);
+    drawCentered("http://" + WiFi.localIP().toString(), 330);
     setFontBoth(&FreeSans9pt7b, 1);
-    drawCentered("Right button: full refresh    Left button: text size", 400);
+    drawCentered("Power: switch view / hold to turn off    Right: refresh    Left: text size", 430);
 }
 
-void drawText() {
+void drawText(const String& body) {
     canvas.setTextColor(ink());
     canvas.setTextWrap(false);
     setFontBoth(styleFont(), styleScale());
 
+    const int16_t top0 = contentTop();
     const int16_t lineH = styleFont()->yAdvance * styleScale();
     const int16_t ascent = lineH * 3 / 4;
     const uint8_t MAX_LINES = 24;
-    const uint8_t maxLines = (uint8_t)max<int>(1, min<int>((H - 2 * MARGIN_Y) / lineH, MAX_LINES));
+    const uint8_t maxLines = (uint8_t)max<int>(1, min<int>((H - top0 - MARGIN_Y) / lineH, MAX_LINES));
     static String lines[MAX_LINES];
-    uint8_t n = wrapText(text, W - 2 * MARGIN_X, lines, maxLines);
+    uint8_t n = wrapText(body, W - 2 * MARGIN_X, lines, maxLines);
 
     // Centered style also centers the block vertically: good for signs.
-    int16_t top = MARGIN_Y;
-    if (style.center) top = max<int>(MARGIN_Y, (H - n * lineH) / 2);
+    int16_t top = top0;
+    if (style.center) top = max<int>(top0, top0 + (H - top0 - MARGIN_Y - n * lineH) / 2);
 
     int16_t caretX = MARGIN_X, caretY = top;
     for (uint8_t i = 0; i < n; i++) {
@@ -322,9 +585,87 @@ void drawText() {
         caretX = x + wpx + 3;
         caretY = top + i * lineH;
     }
-    // Caret: a thin bar after the last character, for left-aligned writing.
-    if (!style.center && caretY + lineH <= H) {
+    // Caret after the last character while writing notes (not on answers or signs).
+    if (mode == NOTES && !style.center && !sleepingRender && caretY + lineH <= H) {
         canvas.fillRect(caretX, caretY + lineH / 8, 2 * styleScale(), lineH * 3 / 4, ink());
+    }
+}
+
+void drawCheckbox(int16_t x, int16_t y, int16_t s, bool checked) {
+    canvas.drawRoundRect(x, y, s, s, 3, ink());
+    canvas.drawRoundRect(x + 1, y + 1, s - 2, s - 2, 2, ink());
+    if (!checked) return;
+    canvas.fillRoundRect(x, y, s, s, 3, ink());
+    // Check mark in paper color.
+    int16_t ax = x + s / 4, ay = y + s / 2;
+    int16_t bx = x + s * 2 / 5, by = y + s * 3 / 4 - 1;
+    int16_t cx = x + s * 3 / 4 + 1, cy = y + s / 4;
+    const int8_t thick = s >= 24 ? 2 : 1;
+    for (int8_t d = -thick; d <= thick; d++) {
+        canvas.drawLine(ax, ay + d, bx, by + d, paper());
+        canvas.drawLine(bx, by + d, cx, cy + d, paper());
+    }
+}
+
+void drawTodos() {
+    canvas.setTextColor(ink());
+    canvas.setTextWrap(false);
+    const GFXfont* f = FONTS[style.family][min<int>(style.size, 3)];
+    const int16_t lineH = f->yAdvance;
+    const int16_t ascent = lineH * 3 / 4;
+    const int16_t box = max<int>(18, lineH * 7 / 10);
+    const int16_t textX = MARGIN_X + box + 18;
+    const int16_t bottom = H - MARGIN_Y;
+
+    uint8_t left = 0;
+    for (uint8_t i = 0; i < todoCount; i++)
+        if (!todos[i].done) left++;
+
+    int16_t y = contentTop();
+    // Header
+    setFontBoth(&FreeSans12pt7b, 1);
+    canvas.setCursor(MARGIN_X, y + 20);
+    canvas.print("To do");
+    String summary = todoCount == 0 ? "" : left == 0 ? "All done" : String(left) + " left";
+    drawRight(summary, W - MARGIN_X, y + 20);
+    y += 34;
+
+    if (todoCount == 0) {
+        drawCentered("No tasks yet. Add some from the Tasks tab.", (y + bottom) / 2);
+        return;
+    }
+    setFontBoth(f, 1);
+
+    // Open tasks first, then completed ones.
+    static uint8_t order[MAX_TODOS];
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < todoCount; i++)
+        if (!todos[i].done) order[n++] = i;
+    for (uint8_t i = 0; i < todoCount; i++)
+        if (todos[i].done) order[n++] = i;
+
+    static String lines[3];
+    for (uint8_t k = 0; k < n; k++) {
+        const Todo& t = todos[order[k]];
+        uint8_t nl = wrapText(t.text, W - MARGIN_X - textX, lines, 3, false);
+        int16_t need = max<int>(1, nl) * lineH + 8;
+        if (y + need > bottom) {
+            setFontBoth(&FreeSans9pt7b, 1);
+            drawRight("+" + String(n - k) + " more", W - MARGIN_X, bottom + 4);
+            return;
+        }
+        drawCheckbox(MARGIN_X, y + (lineH - box) / 2, box, t.done);
+        for (uint8_t i = 0; i < nl; i++) {
+            int16_t baseline = y + i * lineH + ascent;
+            canvas.setCursor(textX, baseline);
+            canvas.print(lines[i]);
+            if (t.done) {
+                int16_t sy = baseline - ascent / 3;
+                canvas.drawFastHLine(textX, sy, textWidth(lines[i]), ink());
+                canvas.drawFastHLine(textX, sy + 1, textWidth(lines[i]), ink());
+            }
+        }
+        y += need;
     }
 }
 
@@ -345,11 +686,24 @@ void drawTerminal() {
 
 void render() {
     canvas.fillScreen(paper());
+    if (barVisible() || sleepingRender) drawStatusBar();
     switch (mode) {
         case WAITING: drawWaiting(); break;
-        case TEXT: drawText(); break;
+        case NOTES: drawText(notes); break;
+        case ANSWER: drawText(answer); break;
+        case TODO: drawTodos(); break;
         case TERMINAL: drawTerminal(); break;
     }
+}
+
+bool pushCanvas(bool full, bool async) {
+    uint8_t* fb = display.getFrameBuffer();
+    if (!fb || !canvas.getBuffer()) return false;
+    memcpy(fb, canvas.getBuffer(), display.getBufferSize());
+    EInkDisplay::RefreshMode m = full ? EInkDisplay::FULL_REFRESH : EInkDisplay::FAST_REFRESH;
+    if (async) display.displayBufferAsync(m);
+    else display.displayBuffer(m);
+    return true;
 }
 
 // Non-blocking: if the panel is still busy with the previous refresh, leave
@@ -358,14 +712,9 @@ void render() {
 void updateDisplay() {
     if (!displayReady || !dirty) return;
     if (display.refreshBusy()) return;
-
     bool full = fullRefreshNeeded || fastCount >= FULL_REFRESH_EVERY;
     render();
-    uint8_t* fb = display.getFrameBuffer();
-    if (!fb || !canvas.getBuffer()) return;
-    memcpy(fb, canvas.getBuffer(), display.getBufferSize());
-    display.displayBufferAsync(full ? EInkDisplay::FULL_REFRESH : EInkDisplay::FAST_REFRESH);
-
+    if (!pushCanvas(full, true)) return;
     fastCount = full ? 0 : fastCount + 1;
     fullRefreshNeeded = false;
     dirty = false;
@@ -382,23 +731,116 @@ void showMessage(const char* line1, const char* line2 = nullptr, const char* lin
     setFontBoth(&FreeSans18pt7b, 1);
     if (line2) drawCentered(line2, 250);
     if (line3) drawCentered(line3, 305);
-    memcpy(display.getFrameBuffer(), canvas.getBuffer(), display.getBufferSize());
-    display.displayBuffer(EInkDisplay::FULL_REFRESH);
+    pushCanvas(true, false);
     fullRefreshNeeded = true;
+}
+
+// ============================================================================
+// POWER
+// ============================================================================
+
+[[noreturn]] void powerOff(const char* note = nullptr) {
+    Serial.println("Powering off");
+    if (notesUnsaved) saveNotes();
+    saveMode();
+
+    // Leave the current page on screen with an "off" footer. E-ink keeps the
+    // image with no power, so the to-do list stays readable while it sleeps.
+    if (displayReady) {
+        display.waitRefreshComplete();
+        if (mode == ANSWER || mode == TERMINAL || mode == WAITING) mode = todoCount ? TODO : NOTES;
+        sleepingRender = true;
+        sleepNote = note;
+        render();
+        pushCanvas(true, false);
+        display.deepSleep();
+    }
+
+    MDNS.end();
+    server.stop();
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+
+    // Keep the X4 Pro's peripheral rail latch high through deep sleep (as
+    // CrossPoint does), so the power button fast-wakes instead of cold-booting.
+    for (const int8_t pin : {BoardConfig::ACTIVE.power.latch0, BoardConfig::ACTIVE.power.latch1}) {
+        if (pin < 0) continue;
+        const auto g = static_cast<gpio_num_t>(pin);
+        gpio_hold_dis(g);
+        pinMode(pin, OUTPUT);
+        digitalWrite(pin, HIGH);
+        gpio_hold_en(g);
+    }
+    freeink::PowerManager::powerDownRailsForSleep();
+    freeink::PowerManager::deepSleepUntilPowerButton();
 }
 
 // ============================================================================
 // CONTENT
 // ============================================================================
 
-void setText(const String& t) {
+void setNotes(const String& t) {
     String clean = cleanText(t);
-    if (mode == TEXT && clean == text) return;
-    if (mode != TEXT) fullRefreshNeeded = true;
-    text = clean;
-    mode = TEXT;
+    if (clean.length() > MAX_SAVED_BYTES) clean = clean.substring(clean.length() - MAX_SAVED_BYTES);
+    bool changed = clean != notes;
+    notes = clean;
+    if (changed) {
+        notesUnsaved = true;
+        notesChangedAt = millis();
+    }
+    if (mode != NOTES) {
+        mode = NOTES;
+        saveMode();
+        requestRedraw(true);
+    } else if (changed) {
+        requestRedraw();
+    }
+    lastFrameAt = millis();
+}
+
+void setAnswer(const String& t) {
+    String clean = cleanText(t);
+    if (mode == ANSWER && clean == answer) return;
+    if (mode != ANSWER) fullRefreshNeeded = true;
+    answer = clean;
+    mode = ANSWER;
     dirty = true;
     lastFrameAt = millis();
+}
+
+void parseTodos(const String& json) {
+    JsonDocument doc;
+    todoCount = 0;
+    if (deserializeJson(doc, json) || !doc.is<JsonArray>()) {
+        todosJson = "[]";
+        return;
+    }
+    JsonDocument canon;
+    JsonArray out = canon.to<JsonArray>();
+    for (JsonVariant v : doc.as<JsonArray>()) {
+        if (todoCount >= MAX_TODOS) break;
+        String t = cleanText(v["t"] | "");
+        t.replace("\n", " ");
+        t.trim();
+        if (t.length() == 0) continue;
+        if (t.length() > 160) t = t.substring(0, 160);
+        bool d = v["d"] | false;
+        todos[todoCount].text = t;
+        todos[todoCount].done = d;
+        todoCount++;
+        JsonObject o = out.add<JsonObject>();
+        o["t"] = t;
+        o["d"] = d;
+    }
+    todosJson = "";
+    serializeJson(canon, todosJson);
+}
+
+void setMode(Mode m) {
+    if (m == mode) return;
+    mode = m;
+    saveMode();
+    requestRedraw(true);
 }
 
 bool applyFrameJson(JsonDocument& doc) {
@@ -441,38 +883,55 @@ bool applyFrameJson(JsonDocument& doc) {
 
 void sendNoContent() { server.send(204, "text/plain", ""); }
 
+bool readJsonBody(JsonDocument& doc) {
+    if (!server.hasArg("plain") || deserializeJson(doc, server.arg("plain"))) {
+        server.send(400, "text/plain", "Expected JSON\n");
+        return false;
+    }
+    return true;
+}
+
 void handleRoot() { server.send(200, "text/html", INDEX_HTML); }
 
+void handleFavicon() { server.send(204, "text/plain", ""); }
+
 void handleStatus() {
+    readBattery();
     JsonDocument doc;
     doc["ok"] = true;
     doc["device"] = "xteink_x4_pro";
+    doc["host"] = String(HOSTNAME) + ".local";
     doc["controller"] = displayReady ? display.getControllerName() : "none";
     doc["ip"] = WiFi.localIP().toString();
-    doc["mode"] = mode == TEXT ? "text" : mode == TERMINAL ? "terminal" : "waiting";
+    doc["rssi"] = WiFi.RSSI();
+    doc["mode"] = MODE_NAMES[mode];
     doc["cols"] = TERM_COLS;
     doc["rows"] = TERM_ROWS;
     doc["font"] = FAMILY_NAMES[style.family];
     doc["size"] = SIZE_NAMES[style.size];
     doc["center"] = style.center;
     doc["invert"] = style.invert;
-    doc["lastFrameMs"] = lastFrameAt;
+    doc["statusBar"] = style.statusBar;
+    JsonObject b = doc["battery"].to<JsonObject>();
+    b["known"] = batt.known;
+    b["pct"] = batt.pct;
+    b["charging"] = batt.charging;
+    JsonObject t = doc["time"].to<JsonObject>();
+    t["valid"] = timeValid();
+    t["epoch"] = (uint32_t)time(nullptr);
+    t["offset"] = tzOffsetMin;
+    t["clock24"] = clock24;
+    t["rtc"] = rtc.present();
+    doc["todos"] = todoCount;
+    doc["uptimeS"] = millis() / 1000;
     String body;
     serializeJson(doc, body);
     server.send(200, "application/json", body);
 }
 
 void handleFrame() {
-    if (!server.hasArg("plain")) {
-        server.send(400, "text/plain", "Missing JSON body\n");
-        return;
-    }
     JsonDocument doc;
-    DeserializationError err = deserializeJson(doc, server.arg("plain"));
-    if (err) {
-        server.send(400, "text/plain", String("JSON error: ") + err.c_str() + "\n");
-        return;
-    }
+    if (!readJsonBody(doc)) return;
     if (!applyFrameJson(doc)) {
         server.send(400, "text/plain", "Expected rows array\n");
         return;
@@ -480,8 +939,48 @@ void handleFrame() {
     sendNoContent();
 }
 
-void handleText() {
-    setText(server.hasArg("plain") ? server.arg("plain") : String());
+// POST /text          plain text -> Notes (saved on the device)
+// POST /text?save=0   plain text -> shown once, not saved (Ask Claude answers)
+void handleTextPost() {
+    String body = server.hasArg("plain") ? server.arg("plain") : String();
+    if (server.arg("save") == "0") setAnswer(body);
+    else setNotes(body);
+    sendNoContent();
+}
+
+void handleTextGet() { server.send(200, "text/plain; charset=utf-8", notes); }
+
+void handleTodosGet() { server.send(200, "application/json", todosJson); }
+
+// POST /todos  [{"t":"Buy milk","d":false}, ...]  replaces the whole list
+void handleTodosPost() {
+    String body = server.hasArg("plain") ? server.arg("plain") : String();
+    if (body.length() > MAX_SAVED_BYTES) {
+        server.send(413, "text/plain", "Task list too long\n");
+        return;
+    }
+    parseTodos(body);
+    saveTodos();
+    if (server.arg("show") != "0") {
+        if (mode != TODO) {
+            mode = TODO;
+            saveMode();
+            requestRedraw(true);
+        } else {
+            requestRedraw();
+        }
+    }
+    server.send(200, "application/json", todosJson);
+}
+
+// POST /view {"view":"notes"|"todo"|"info"}
+void handleView() {
+    JsonDocument doc;
+    if (!readJsonBody(doc)) return;
+    String v = doc["view"] | "";
+    if (v == "notes") setMode(NOTES);
+    else if (v == "todo") setMode(TODO);
+    else if (v == "info") setMode(WAITING);
     sendNoContent();
 }
 
@@ -491,14 +990,10 @@ int nameIndex(const char* const* names, uint8_t count, const String& value) {
     return -1;
 }
 
-// POST /style  {"font":"serif","size":"l","center":true,"invert":false}
-// Any subset of fields; unknown values are ignored. Settings persist across reboots.
+// POST /style  {"font":"serif","size":"l","center":true,"invert":false,"statusBar":true}
 void handleStyle() {
     JsonDocument doc;
-    if (!server.hasArg("plain") || deserializeJson(doc, server.arg("plain"))) {
-        server.send(400, "text/plain", "Expected JSON\n");
-        return;
-    }
+    if (!readJsonBody(doc)) return;
     if (doc["font"].is<const char*>()) {
         int i = nameIndex(FAMILY_NAMES, 3, doc["font"].as<String>());
         if (i >= 0) style.family = i;
@@ -509,14 +1004,35 @@ void handleStyle() {
     }
     if (doc["center"].is<bool>()) style.center = doc["center"].as<bool>();
     if (doc["invert"].is<bool>()) style.invert = doc["invert"].as<bool>();
+    if (doc["statusBar"].is<bool>()) style.statusBar = doc["statusBar"].as<bool>();
     styleChanged();
     handleStatus();
 }
 
-void handleRefresh() {
-    fullRefreshNeeded = true;
-    dirty = true;
+// POST /time {"epoch":1795870000,"offset":-300,"clock24":false}
+// The page sends this on load so the clock is right even without internet.
+void handleTime() {
+    JsonDocument doc;
+    if (!readJsonBody(doc)) return;
+    uint32_t epoch = doc["epoch"] | 0;
+    if (doc["offset"].is<int>()) tzOffsetMin = constrain(doc["offset"].as<int>(), -720, 840);
+    if (doc["clock24"].is<bool>()) clock24 = doc["clock24"].as<bool>();
+    if (epoch > 1700000000) setSystemTime((time_t)epoch);
+    saveTime();
+    writeRtcFromSystem();
+    if (style.statusBar) requestRedraw();
     sendNoContent();
+}
+
+void handleRefresh() {
+    requestRedraw(true);
+    sendNoContent();
+}
+
+void handlePowerOff() {
+    server.send(200, "text/plain", "Turning off. Press the power button to wake.\n");
+    powerOffRequested = true;
+    powerOffAt = millis() + 300;  // let the response go out first
 }
 
 void handleResetWiFi() {
@@ -529,27 +1045,42 @@ void handleResetWiFi() {
 
 void startServer() {
     server.on("/", HTTP_GET, handleRoot);
+    server.on("/favicon.ico", HTTP_GET, handleFavicon);
     server.on("/status", HTTP_GET, handleStatus);
     server.on("/frame", HTTP_POST, handleFrame);
-    server.on("/text", HTTP_POST, handleText);
+    server.on("/text", HTTP_POST, handleTextPost);
+    server.on("/text", HTTP_GET, handleTextGet);
+    server.on("/todos", HTTP_GET, handleTodosGet);
+    server.on("/todos", HTTP_POST, handleTodosPost);
+    server.on("/view", HTTP_POST, handleView);
     server.on("/style", HTTP_POST, handleStyle);
+    server.on("/time", HTTP_POST, handleTime);
     server.on("/refresh", HTTP_POST, handleRefresh);
+    server.on("/power/off", HTTP_POST, handlePowerOff);
     server.on("/reset-wifi", HTTP_GET, handleResetWiFi);
     server.onNotFound([]() { server.send(404, "text/plain", "Not found\n"); });
     server.begin();
-    Serial.printf("HTTP server at http://%s/\n", WiFi.localIP().toString().c_str());
+    if (MDNS.begin(HOSTNAME)) MDNS.addService("http", "tcp", HTTP_PORT);
+    Serial.printf("HTTP server at http://%s/ and http://%s.local/\n", WiFi.localIP().toString().c_str(), HOSTNAME);
+}
+
+void startNtp() {
+    sntp_set_time_sync_notification_cb(onNtpSync);
+    configTime(0, 0, "pool.ntp.org", "time.google.com");
 }
 
 void ensureWiFi() {
     if (WiFi.status() == WL_CONNECTED) return;
-    Serial.println("WiFi lost; starting setup portal");
+    Serial.println("WiFi lost; reconnecting");
+    WiFi.reconnect();
+    unsigned long start = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - start < 15000) delay(100);
+    if (WiFi.status() == WL_CONNECTED) return;
     showMessage("WiFi lost", "Join this network:", AP_NAME);
     WiFiManager wm;
     wm.setConfigPortalTimeout(300);
     if (!wm.startConfigPortal(AP_NAME)) ESP.restart();
-    mode = WAITING;
-    fullRefreshNeeded = true;
-    dirty = true;
+    requestRedraw(true);
     startServer();
 }
 
@@ -559,20 +1090,51 @@ void ensureWiFi() {
 
 struct Button {
     uint8_t pin;
-    bool last = true;
-    unsigned long changedAt = 0;
+    bool down = false;
+    bool armed = false;  // ignore a press that started before boot (e.g. the wake press)
+    bool longFired = false;
+    unsigned long downAt = 0;
 };
-Button leftBtn{BTN_LEFT}, rightBtn{BTN_RIGHT};
+Button leftBtn{BTN_LEFT}, rightBtn{BTN_RIGHT}, powerBtn{BTN_POWER};
 
-bool pressed(Button& b) {
-    bool level = digitalRead(b.pin);  // active-low
+enum Press : uint8_t { PRESS_NONE, PRESS_SHORT, PRESS_LONG };
+
+// Returns SHORT on release of a short press, LONG once when held past holdMs.
+Press poll(Button& b, unsigned long holdMs) {
+    bool isDown = digitalRead(b.pin) == LOW;
     unsigned long now = millis();
-    if (level != b.last && now - b.changedAt > 40) {
-        b.last = level;
-        b.changedAt = now;
-        return level == LOW;
+    if (!b.armed) {
+        if (!isDown) b.armed = true;
+        return PRESS_NONE;
     }
-    return false;
+    if (isDown && !b.down) {
+        b.down = true;
+        b.downAt = now;
+        b.longFired = false;
+    } else if (isDown && b.down && !b.longFired && holdMs && now - b.downAt >= holdMs) {
+        b.longFired = true;
+        return PRESS_LONG;
+    } else if (!isDown && b.down) {
+        b.down = false;
+        if (!b.longFired && now - b.downAt > 40) return PRESS_SHORT;
+    }
+    return PRESS_NONE;
+}
+
+void handleButtons() {
+    Press p = poll(powerBtn, POWER_HOLD_MS);
+    if (p == PRESS_LONG) powerOff();
+    if (p == PRESS_SHORT) setMode(mode == TODO ? NOTES : TODO);
+
+    if (poll(rightBtn, 0) == PRESS_SHORT) requestRedraw(true);
+
+    Press l = poll(leftBtn, INFO_HOLD_MS);
+    if (l == PRESS_SHORT) {
+        style.size = (style.size + 1) % SIZE_COUNT;
+        styleChanged();
+    } else if (l == PRESS_LONG) {
+        setMode(WAITING);
+    }
 }
 
 // ============================================================================
@@ -583,53 +1145,78 @@ void setup() {
     BoardConfig::holdPowerRails();  // keep the board's power rails on, as CrossPoint does
 
     Serial.begin(115200);
-    delay(300);
+    delay(200);
     Serial.println("\nXTeInk X4 Pro Terminal");
+    const bool wokeFromSleep = esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_UNDEFINED;
 
     pinMode(BTN_LEFT, INPUT_PULLUP);
     pinMode(BTN_RIGHT, INPUT_PULLUP);
-    loadStyle();
+    pinMode(BTN_POWER, INPUT_PULLUP);
+    loadState();
 
-    // Pick the panel driver for this unit's batch, then bring up the display
-    // first so setup instructions show on screen.
-    if (freeink::applyXteinkDisplayController()) {
-        Serial.println("Panel: UltraChip variant detected");
-    }
+    // Battery gauge + RTC share the board's I2C bus.
+    battery = new BatteryMonitor();
+    BatteryMonitor::loadDesignCapacity();
+    rtc.begin();
+    loadTimeFromRtc();
+    readBattery(true);
+
+    // Pick the panel driver for this unit's batch, then bring up the display.
+    if (freeink::applyXteinkDisplayController()) Serial.println("Panel: UltraChip variant detected");
     display.begin();
     displayReady = display.framebufferReady();
-    Serial.printf("Display: %s (%s), async=%d\n", display.getControllerName(),
-                  displayReady ? "ok" : "no framebuffer", (int)display.supportsAsyncRefresh());
+    Serial.printf("Display: %s (%s), async=%d, rtc=%d, battery=%d%%%s, woke=%d\n", display.getControllerName(),
+                  displayReady ? "ok" : "no framebuffer", (int)display.supportsAsyncRefresh(), (int)rtc.present(),
+                  batt.pct, batt.charging ? " charging" : "", (int)wokeFromSleep);
+
+    // Show saved content straight away, before Wi-Fi is up.
+    if (mode != WAITING && displayReady) {
+        render();
+        pushCanvas(true, false);
+    }
 
     WiFi.mode(WIFI_STA);
+    WiFi.setHostname(HOSTNAME);
     WiFi.setSleep(false);
 
     WiFiManager wm;
     wm.setConfigPortalTimeout(300);
     wm.setAPCallback([](WiFiManager*) { showMessage("WiFi setup", "Join this network:", AP_NAME); });
     if (!wm.autoConnect(AP_NAME)) {
-        showMessage("WiFi failed", "Rebooting...");
+        showMessage("WiFi failed", "Retrying shortly...");
         delay(3000);
         ESP.restart();
     }
 
     Serial.printf("WiFi connected: %s\n", WiFi.localIP().toString().c_str());
     WiFi.setSleep(false);
+    startNtp();
     startServer();
-    fullRefreshNeeded = true;
-    dirty = true;
+    requestRedraw(mode == WAITING);
 }
 
 void loop() {
     server.handleClient();
+    handleButtons();
 
-    if (pressed(rightBtn)) {
-        fullRefreshNeeded = true;
-        dirty = true;
+    if (powerOffRequested && (long)(millis() - powerOffAt) >= 0) powerOff();
+
+    if (ntpJustSynced) {
+        ntpJustSynced = false;
+        writeRtcFromSystem();
+        if (style.statusBar) requestRedraw();
     }
-    if (pressed(leftBtn)) {
-        style.size = (style.size + 1) % SIZE_COUNT;
-        styleChanged();
-    }
+
+    // Clock tick.
+    struct tm lt;
+    if (barVisible() && localNow(lt) && lt.tm_min != lastDrawnMinute) requestRedraw();
+
+    readBattery();
+    // Two low readings a minute apart, and never in the first two minutes, so a
+    // bad first read from the gauge can't switch the reader straight off.
+    if (batt.lowReads >= 2 && millis() > 120000) powerOff("Battery low  -  charge, then press power");
+
+    if (notesUnsaved && millis() - notesChangedAt > 3000) saveNotes();
 
     if (millis() - lastWiFiCheck > WIFI_CHECK_INTERVAL) {
         lastWiFiCheck = millis();

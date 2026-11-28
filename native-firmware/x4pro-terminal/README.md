@@ -1,75 +1,83 @@
 # XTeInk X4 Pro Terminal
 
-A port of the XTeInk Terminal firmware to the **Xteink X4 Pro**.
+Firmware that turns the **Xteink X4 Pro** into a small Wi-Fi e-ink screen. You can show notes, a to-do list, answers from Claude, or a mirrored terminal on it. You control it from a page in any browser at **http://x4pro.local**.
 
-The X4 Pro is a different device from the original X4. It uses an ESP32-S3 instead of an ESP32-C3, its display pins are different, and its screen controller depends on the production batch (SSD1677, UC8179 or UC8279). The original firmware can't drive it. This port does its display bring-up through the [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk), the same hardware layer CrossPoint uses on the X4 Pro. The SDK has the confirmed pinout and picks the right screen driver when the reader boots.
+<p align="center">
+  <img src="../../docs/media/screens/tasks.png" width="380" alt="Reader showing the date, time and battery bar above a to-do checklist">
+  <img src="../../docs/media/screens/sign.png" width="380" alt="Reader showing In a meeting in large centered text, with a charging bolt">
+</p>
+<p align="center"><sub>Rendered by the host test from the real firmware code. The reader shows the same pixels.</sub></p>
 
-> **Status: experimental.** It hasn't been fully tested on a real X4 Pro yet. Back up your current firmware first (step 2) so you can always go back.
+The X4 Pro is a different device from the original X4: it uses an ESP32-S3 instead of an ESP32-C3, its display pins are different, and its screen controller depends on the production batch (SSD1677, UC8179 or UC8279). This port talks to the hardware through the [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk), the same layer CrossPoint uses on the X4 Pro. The SDK has the confirmed pinout and picks the right screen driver at boot.
 
-## What it does
+> **Status:** working on real hardware (one SSD1677 unit so far). Other batches haven't been confirmed. If you try one, please open an issue with the **Screen** line from the Device panel.
 
-Open `http://<reader-ip>/` on any computer or phone on the same Wi-Fi. The page has two tabs:
+## Features
 
-- **Write.** Type, and the text streams to the reader as you go. Only one update is in flight at a time, and the newest text always wins, so the screen keeps up with the panel's real refresh speed.
-- **Ask Claude.** Ask a question and the answer streams onto the reader. Tick **Include my notes** to ask about what you wrote, and use **Keep in notes** to save the answer to the Write tab. **Web search**, on by default, lets Claude look up current information like weather, news and scores. Set **Your city** under API key & model for local answers. The page calls the Claude API straight from your browser with your own API key. The key is stored only in that browser and never touches the reader.
+**On the reader**
+- **Clock and battery bar:** the date, time, battery percentage and a charging bolt. The board's hardware clock keeps time while the reader is off.
+- **Notes:** whatever you type on the page, saved on the reader, so it comes back after a restart.
+- **Tasks:** a to-do checklist. Open tasks are listed first and finished ones are crossed out. It's also saved on the reader.
+- **Claude answers:** streamed onto the screen as they're written. They don't overwrite your notes.
+- **Power off:** the current page stays on screen with an "Off" footer. E-ink needs no power to hold an image, so your to-do list stays readable while the reader sleeps. It also turns itself off at 3% battery.
+- **Text styles:** Sans, Serif or Mono in five sizes, plus Center (sign mode) and Invert. Settings are remembered.
 
-Text styling, set from the page and remembered across restarts:
+**On the page** (http://x4pro.local, or the IP address shown on the reader)
+- **Notes** tab: type and it streams to the reader.
+- **Tasks** tab: add, check off, edit, drag to reorder, and clear completed tasks.
+- **Ask** tab: ask Claude, optionally with web search and with your notes and tasks as context. It uses your own API key, called straight from your browser, so the reader never sees it.
+- **Display** and **Device** panels: fonts and sizes, battery, Wi-Fi signal, screen controller, full refresh, reset Wi-Fi and turn off.
 
-- **Font:** Sans, Serif or Mono
-- **Size:** S, M, L, XL or Huge
-- **Center:** centers text horizontally and vertically. Huge + Center makes a good sign.
-- **Invert:** white text on black
+The page sets the reader's clock and time zone every time you open it, and the reader also syncs from the internet (NTP).
 
-The original `mac-bridge/x4_tmux_bridge.py` still works unchanged. It sends tmux frames to `POST /frame`, which use a fixed 65 × 28 terminal grid.
+**Buttons**
 
-On the reader itself:
+| Button | Press | Hold |
+|---|---|---|
+| Power | Switch between Notes and Tasks | 1.5 s: turn off. Press again to wake. |
+| Right | Full refresh (clears ghosting) | |
+| Left | Next text size | 1 s: show the reader's address |
 
-- **Right button:** full refresh, which clears ghosting.
-- **Left button:** next text size.
-
-### Getting an API key
-
-Create a key in the Claude Console (console.anthropic.com → API keys), then paste it into **Ask Claude → API key & model**. API use is billed to your Console account. Haiku is the fastest and cheapest model. Web search adds about $0.01 per search. If your organization's admin has turned web search off in the Console, untick **Web search**.
+The original `mac-bridge/x4_tmux_bridge.py` still works unchanged. It sends terminal frames to `POST /frame`.
 
 ## Setup on a Mac
 
 ### 1. Install the tools and get the code
 
-PlatformIO needs Python 3.10–3.14. Homebrew's `platformio` package runs on Python 3.15, which the ESP32 build platform rejects, so install it in a Python 3.13 virtual environment instead:
+PlatformIO needs Python 3.10–3.14. Homebrew's `platformio` runs on Python 3.15, which the ESP32 platform rejects, so install it in a Python 3.13 virtual environment:
 
 ```sh
 brew install esptool python@3.13
 python3.13 -m venv ~/.pio-venv && ~/.pio-venv/bin/pip install platformio
 alias pio=~/.pio-venv/bin/pio
-git clone --recursive https://github.com/harshilshahxyz/xteink-terminal.git
-cd xteink-terminal/native-firmware/x4pro-terminal/firmware
+git clone https://github.com/harshilshahxyz/xteink-terminal.git
+cd xteink-terminal
+git submodule update --init freeink-sdk
+cd native-firmware/x4pro-terminal/firmware
 ```
-
-If you already cloned without `--recursive`, run `git submodule update --init --recursive`.
 
 ### 2. Connect the reader and back up its firmware
 
-Plug the reader in with its magnetic cable, then check that a serial port shows up:
+Plug the reader in with its magnetic cable and check for a serial port:
 
 ```sh
 ls /dev/cu.*
 ```
 
-You need a `/dev/cu.usbmodem…` entry. If you only see `Bluetooth-Incoming-Port` and `debug-console`, the reader isn't in a mode that can be flashed. Put it in **download mode**:
+You need a `/dev/cu.usbmodem…` entry. If it isn't there:
 
-1. Hold the **Left** button. On the X4 Pro this is GPIO0, the ESP32-S3 boot pin.
-2. While you hold it, reset the reader: power it on, or unplug and replug the cable if it's off.
-3. Let go of the button and run `ls /dev/cu.*` again.
+1. **Make sure CrossPoint isn't in USB Drive mode.** Back out of any File Transfer or USB screen to the home screen, then turn the reader fully off and on again. In USB Drive mode the reader shows up as a drive (`CrossPoint_X4_Pro` in `ioreg -p IOUSB`), not as a serial port.
+2. If it still isn't there, try download mode: hold **Left** (GPIO0, the ESP32-S3 boot pin) while powering on, then let go.
+3. As a last resort, use CrossPoint's flash tools at crosspointreader.com.
 
-If that still doesn't show a port, use CrossPoint's flash tools at crosspointreader.com. They know how to put the X4 Pro into flashing mode.
-
-Then back up the whole 16 MB flash. This takes a few minutes:
+Then back up the whole 16 MB flash. This takes about a minute and a half:
 
 ```sh
 esptool --chip esp32s3 --port /dev/cu.usbmodemXXXX read-flash 0 0x1000000 ~/x4pro-backup.bin
+ls -l ~/x4pro-backup.bin   # should be 16777216 bytes
 ```
 
-Keep `~/x4pro-backup.bin` somewhere safe. If `esptool` isn't found, try `esptool.py`. Older versions also spell the commands `read_flash` and `write_flash`.
+Keep a second copy somewhere safe. Older esptool versions spell the commands `read_flash` and `write_flash`.
 
 ### 3. Build and flash
 
@@ -77,53 +85,75 @@ Keep `~/x4pro-backup.bin` somewhere safe. If `esptool` isn't found, try `esptool
 pio run -t upload --upload-port /dev/cu.usbmodemXXXX
 ```
 
-After the first flash you won't need download mode again. This firmware leaves the USB serial port on, so the reader shows up as `/dev/cu.usbmodem…` while it runs.
+If it says the port is busy, close anything else using it (a `pio device monitor` window, a browser tab connected to the reader, CrossPoint Sync), then try again. Check with `lsof /dev/cu.usbmodemXXXX`.
+
+Once this firmware is installed, the reader always shows up as `/dev/cu.usbmodem…`, so future flashes need no special steps.
+
+**Prebuilt binaries:** every tagged release has `x4pro-terminal-factory.bin` attached, so you can flash without building. After backing up, run:
+
+```sh
+esptool --chip esp32s3 --port /dev/cu.usbmodemXXXX write-flash 0x0 x4pro-terminal-factory.bin
+```
 
 ### 4. Connect it to Wi-Fi
 
-When the reader boots, its screen says **WiFi setup**. On your phone or Mac, join the Wi-Fi network **X4-Terminal-Setup**, pick your home network on the page that opens, and enter its password. The reader then shows its address, for example `http://192.168.1.150`.
+The first time it boots, the reader says **WiFi setup**. Join the network **X4-Terminal-Setup** from your phone or Mac, pick your home Wi-Fi and enter its password. The reader then shows its address.
 
-### 5. Type
+### 5. Use it
 
-Open that address in a browser and start typing.
+Open **http://x4pro.local** in a browser. If your network doesn't support `.local` names, use the IP address shown on the reader. To see the address again, hold **Left** for a second.
 
-To mirror a terminal instead:
+### Getting a Claude API key
 
-```sh
-tmux new -s x4-terminal
-# in a second window, from the repo root:
-python3 mac-bridge/x4_tmux_bridge.py --x4 http://READER_IP --target x4-terminal: --cols 56 --rows 28
-```
+Create a key in the Claude Console (console.anthropic.com → API keys) and paste it into **Claude settings** on the page. API use is billed to your Console account. Haiku is the fastest and cheapest model. Web search adds about $0.01 per search. If your organization's admin has turned web search off, untick **Web search**.
 
 ## Going back to CrossPoint
 
-To restore exactly what was on the reader before, put it in download mode and run:
+Restore your backup:
 
 ```sh
 esptool --chip esp32s3 --port /dev/cu.usbmodemXXXX write-flash 0 ~/x4pro-backup.bin
 ```
 
-You can also flash the latest CrossPoint for the X4 Pro with the web flasher at crosspointreader.com. Your microSD card isn't touched either way.
+You can also flash the latest CrossPoint from crosspointreader.com. Your microSD card isn't touched either way.
+
+## Testing without a reader
+
+`test/host/run.sh` compiles the real firmware (`src/main.cpp`) on your computer against small stand-ins for the hardware. It drives the firmware through its HTTP handlers, checks the behavior, and renders each reader screen to `test/host/out/*.png`. It needs only `g++` and `git`, and it runs in CI on every push.
+
+```sh
+native-firmware/x4pro-terminal/test/host/run.sh
+```
 
 ## HTTP API
 
 | Method | Path | Body | Effect |
 |---|---|---|---|
-| GET | `/` | | Typing page |
-| POST | `/text` | plain text | Word-wraps the text and shows it. Keeps the newest lines if it's too long. |
+| GET | `/` | | The control page |
+| GET | `/status` | | JSON with the battery, time, mode, style, IP, signal and screen controller |
+| POST | `/text` | plain text | Sets Notes, saved on the reader, and shows them |
+| POST | `/text?save=0` | plain text | Shows the text once without saving it (used for Claude answers) |
+| GET | `/text` | | The saved notes |
+| POST | `/todos` | `[{"t":"Buy milk","d":false}]` | Replaces the task list (up to 40 tasks), saves it and shows it. Add `?show=0` to save without switching the view. |
+| GET | `/todos` | | The saved task list |
+| POST | `/view` | `{"view":"notes"\|"todo"\|"info"}` | Switches what the reader shows |
+| POST | `/style` | `{"font":"serif","size":"l","center":false,"invert":false,"statusBar":true}` | Text style. Send any subset of fields. Saved. |
+| POST | `/time` | `{"epoch":1795870000,"offset":-300,"clock24":false}` | Sets the clock and the UTC offset in minutes. The page sends this automatically. |
 | POST | `/frame` | `{"cols":56,"rows":["..."],"cursor":[x,y]}` | Terminal frame (the original bridge protocol) |
-| POST | `/style` | `{"font":"serif","size":"l","center":true,"invert":false}` | Changes the text style. Send any subset of fields. Saved across restarts. |
 | POST | `/refresh` | | Full refresh |
-| GET | `/status` | | JSON with the IP, mode, style and detected screen controller |
+| POST | `/power/off` | | Turns off. Press the power button to wake. |
 | GET | `/reset-wifi` | | Clears saved Wi-Fi and reboots into setup |
 
 ## Troubleshooting
 
-- **The screen stays blank after flashing.** Open `pio device monitor` and look for the `Display:` line, which names the controller the SDK detected. Open an issue and include that line.
-- **Text is faint or has ghosting.** Press Refresh or the Right button for a full refresh. The firmware also does one automatically every 30 updates.
-- **The fonts are ASCII only.** Curly quotes, dashes and bullets are swapped for plain ones. Other non-ASCII characters, such as emoji and accented letters, are dropped.
-- **Ask Claude says the reader is unreachable or shows a network error.** The Claude tab needs internet on the device running the browser. Writing to the reader only needs the local network.
+- **The screen stays blank after flashing.** Run `pio device monitor` and look for the `Display:` line, which names the detected controller. Open an issue and include it.
+- **Ghosting or faint text.** Press Right or **Full refresh**. The reader also does a full refresh automatically every 40 updates.
+- **The time is wrong.** Open the page once; it sets the clock and time zone. After daylight saving changes, open the page again to update the offset.
+- **The battery shows unknown.** The fuel gauge needs a moment after the first boot. Check again a minute later.
+- **`x4pro.local` doesn't load.** Some networks block `.local` names. Use the IP address instead: hold Left on the reader to show it.
+- **Battery life.** Wi-Fi stays on while the reader is awake, so expect hours, not weeks. Turn it off when you're done; the screen keeps showing your list.
+- **The fonts are ASCII only.** Curly quotes, dashes and bullets are swapped for plain ones. Emoji and accented letters are dropped.
 
 ## Credits
 
-The original firmware and bridge are by [Maddie D. Reese](https://github.com/maddiedreese/xteink-terminal) (MIT). The X4 Pro pinout and screen drivers come from the [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk) (MIT) and its reverse-engineering notes.
+The original firmware and bridge are by [Maddie D. Reese](https://github.com/maddiedreese/xteink-terminal) (MIT). The X4 Pro pinout, screen drivers, battery gauge, real-time clock and power handling come from the [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk) (MIT) and its reverse-engineering notes.
