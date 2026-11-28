@@ -13,20 +13,21 @@ Turn an Xteink X4 or X4 Pro e-reader into a small Wi-Fi e-ink screen for your wo
 
 ## Pick your device
 
-| Device | Chip | Firmware | Typing page | tmux mirror |
-|---|---|---|---|---|
-| **Xteink X4 Pro** | ESP32-S3 | [`native-firmware/x4pro-terminal`](native-firmware/x4pro-terminal/README.md) | ✓ | ✓ |
-| **Xteink X4** (original) | ESP32-C3 | [`native-firmware/x4-terminal`](native-firmware/x4-terminal/README.md) | — | ✓ |
+| Device | Chip | Firmware | Typing page | Ask Claude | tmux mirror |
+|---|---|---|---|---|---|
+| **Xteink X4 Pro** | ESP32-S3 | [`native-firmware/x4pro-terminal`](native-firmware/x4pro-terminal/README.md) | ✓ | ✓ | ✓ |
+| **Xteink X4** (original) | ESP32-C3 | [`native-firmware/x4-terminal`](native-firmware/x4-terminal/README.md) | — | — | ✓ |
 
 The two devices aren't interchangeable. The X4 Pro has a different chip, different screen wiring, and a screen controller that varies by production batch, so each one needs its own firmware.
 
-> **X4 Pro status: experimental.** It builds cleanly but hasn't been fully tested on real hardware yet. Back up your current firmware before flashing. The guide shows how.
+> **X4 Pro status: working on hardware**, tested on one unit. Other production batches use different screen controllers and haven't been confirmed yet. Back up your current firmware before flashing. The guide shows how.
 
 ## How it works
 
 The reader joins your Wi-Fi and runs a tiny web server. Everything else stays on your computer.
 
-- **Typing page (X4 Pro).** Open `http://<reader-ip>/` in any browser and type. The text appears on the e-ink screen about half a second after you pause.
+- **Typing page (X4 Pro).** Open `http://<reader-ip>/` in any browser and type. The text streams to the e-ink screen as you type, with your choice of font and size.
+- **Ask Claude (X4 Pro).** Ask a question on the same page and the answer streams onto the reader. It uses your own API key, called straight from your browser.
 - **Terminal mirror (both devices).** Run a terminal inside `tmux`. A small Python bridge (`mac-bridge/x4_tmux_bridge.py`) sends the pane to the reader whenever it changes.
 
 E-ink isn't instant. Fast updates take a fraction of a second, and full refreshes take about 1.7 seconds.

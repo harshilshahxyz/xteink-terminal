@@ -8,15 +8,28 @@ The X4 Pro is a different device from the original X4. It uses an ESP32-S3 inste
 
 ## What it does
 
-There are two ways to get text onto the e-ink screen:
+Open `http://<reader-ip>/` on any computer or phone on the same Wi-Fi. The page has two tabs:
 
-1. **Type in a browser.** Open `http://<reader-ip>/` on any computer or phone on the same Wi-Fi and type. The text shows up on the reader about half a second after you stop typing. The page keeps your draft if you reload it.
-2. **Mirror a terminal.** The original `mac-bridge/x4_tmux_bridge.py` works without changes. It sends tmux frames to `POST /frame`.
+- **Write.** Type, and the text streams to the reader as you go. Only one update is in flight at a time, and the newest text always wins, so the screen keeps up with the panel's real refresh speed.
+- **Ask Claude.** Ask a question and the answer streams onto the reader. Tick **Include my notes** to ask about what you wrote, and use **Keep in notes** to save the answer to the Write tab. The page calls the Claude API straight from your browser with your own API key. The key is stored only in that browser and never touches the reader.
+
+Text styling, set from the page and remembered across restarts:
+
+- **Font:** Sans, Serif or Mono
+- **Size:** S, M, L, XL or Huge
+- **Center:** centers text horizontally and vertically. Huge + Center makes a good sign.
+- **Invert:** white text on black
+
+The original `mac-bridge/x4_tmux_bridge.py` still works unchanged. It sends tmux frames to `POST /frame`, which use a fixed 65 × 28 terminal grid.
 
 On the reader itself:
 
 - **Right button:** full refresh, which clears ghosting.
-- **Left button:** switches between normal text (65 × 28) and large text (43 × 19).
+- **Left button:** next text size.
+
+### Getting an API key
+
+Create a key in the Claude Console (console.anthropic.com → API keys), then paste it into **Ask Claude → API key & model**. API use is billed to your Console account. Haiku is the fastest and cheapest model.
 
 ## Setup on a Mac
 
@@ -99,16 +112,17 @@ You can also flash the latest CrossPoint for the X4 Pro with the web flasher at 
 | GET | `/` | | Typing page |
 | POST | `/text` | plain text | Word-wraps the text and shows it. Keeps the newest lines if it's too long. |
 | POST | `/frame` | `{"cols":56,"rows":["..."],"cursor":[x,y]}` | Terminal frame (the original bridge protocol) |
+| POST | `/style` | `{"font":"serif","size":"l","center":true,"invert":false}` | Changes the text style. Send any subset of fields. Saved across restarts. |
 | POST | `/refresh` | | Full refresh |
-| POST | `/size` | | Switches the text size |
-| GET | `/status` | | JSON with the IP, grid size and detected screen controller |
+| GET | `/status` | | JSON with the IP, mode, style and detected screen controller |
 | GET | `/reset-wifi` | | Clears saved Wi-Fi and reboots into setup |
 
 ## Troubleshooting
 
 - **The screen stays blank after flashing.** Open `pio device monitor` and look for the `Display:` line, which names the controller the SDK detected. Open an issue and include that line.
-- **Text is faint or has ghosting.** Press the Right button for a full refresh. The firmware also does one automatically every 40 updates.
-- **The built-in font is ASCII only.** Curly quotes and dashes are swapped for plain ones. Other non-ASCII characters won't show up correctly.
+- **Text is faint or has ghosting.** Press Refresh or the Right button for a full refresh. The firmware also does one automatically every 30 updates.
+- **The fonts are ASCII only.** Curly quotes, dashes and bullets are swapped for plain ones. Other non-ASCII characters, such as emoji and accented letters, are dropped.
+- **Ask Claude says the reader is unreachable or shows a network error.** The Claude tab needs internet on the device running the browser. Writing to the reader only needs the local network.
 
 ## Credits
 
