@@ -92,7 +92,11 @@ pio run -t upload --upload-port /dev/cu.usbmodemXXXX
 
 If it says the port is busy, close anything else using it (a `pio device monitor` window, a browser tab connected to the reader, CrossPoint Sync), then try again. Check with `lsof /dev/cu.usbmodemXXXX`.
 
-Once this firmware is installed, the reader always shows up as `/dev/cu.usbmodem…`, so future flashes need no special steps.
+Replace `usbmodemXXXX` with the exact name `ls /dev/cu.*` showed, such as `usbmodem1101`. Run `pio` from the `firmware` folder; anywhere else it says *Not a PlatformIO project*.
+
+Once this firmware is installed, the reader shows up as `/dev/cu.usbmodem…` whenever it's awake, so future flashes need no special steps. When it's turned off, USB goes away with it: press the power button first.
+
+**Updating later:** `git pull && git submodule update --init freeink-sdk` in the repo, then run the same `pio run -t upload` command. Notes, tasks, settings and Wi-Fi are kept.
 
 **Prebuilt binaries:** every tagged release has `x4pro-terminal-factory.bin` attached, so you can flash without building. After backing up, run:
 
@@ -152,6 +156,13 @@ native-firmware/x4pro-terminal/test/host/run.sh
 | GET | `/reset-wifi` | | Clears saved Wi-Fi and reboots into setup |
 
 ## Troubleshooting
+
+- **No `/dev/cu.usbmodem…` port.** Check in this order:
+  1. The reader is probably off. Press the power button; the port appears once it wakes.
+  2. Check the cable: plug straight into the Mac (no hub) with a cable that carries data. `system_profiler SPUSBDataType | grep -i jtag` should print *USB JTAG/serial debug unit*.
+  3. Force download mode, which works whatever the firmware is doing. Unplug, hold **Left**, plug back in and tap **Power**, and keep holding Left for 2 more seconds. Flash, then tap Power to start it.
+- **`Not a PlatformIO project`.** You're not in the firmware folder: `cd ~/xteink-terminal/native-firmware/x4pro-terminal/firmware`.
+- **`could not open port … usbmodemXXXX`.** `XXXX` is a placeholder. Use the real name from `ls /dev/cu.*`.
 
 - **The screen stays blank after flashing.** Run `pio device monitor` and look for the `Display:` line, which names the detected controller. Open an issue and include it.
 - **Ghosting or faint text.** Press Right or **Full refresh**. The reader also does a full refresh automatically every 40 updates.

@@ -72,12 +72,25 @@ cd xteink-terminal && git submodule update --init freeink-sdk
 cd native-firmware/x4pro-terminal/firmware
 
 ls /dev/cu.*    # plug in the reader and find its usbmodem port
-~/.pio-venv/bin/pio run -t upload --upload-port /dev/cu.usbmodemXXXX
+~/.pio-venv/bin/pio run -t upload --upload-port /dev/cu.usbmodem1101   # use the name ls showed
 ```
 
 Then join the **X4-Terminal-Setup** Wi-Fi network to connect the reader to your home Wi-Fi, and open **http://x4pro.local**.
 
 To skip building, tagged releases include a ready-to-flash `x4pro-terminal-factory.bin`.
+
+### Updating
+
+Your notes, tasks and Wi-Fi survive updates. Wake the reader first (a reader that's off has no USB port), then:
+
+```sh
+cd ~/xteink-terminal && git pull && git submodule update --init freeink-sdk
+cd native-firmware/x4pro-terminal/firmware
+ls /dev/cu.*
+~/.pio-venv/bin/pio run -t upload --upload-port /dev/cu.usbmodem1101
+```
+
+No `usbmodem` port? See [Troubleshooting](native-firmware/x4pro-terminal/README.md#troubleshooting).
 
 ## Repository layout
 
