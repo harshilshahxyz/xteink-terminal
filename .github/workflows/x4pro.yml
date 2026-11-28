@@ -78,7 +78,7 @@ jobs:
       - name: Assemble the site
         run: |
           mkdir site
-          cp web-installer/* site/
+          cp -r web-installer/. site/
           cp dist/x4pro-terminal-factory.bin site/
           VERSION="$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"
           cat > site/manifest.json <<EOF
