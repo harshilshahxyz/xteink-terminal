@@ -158,6 +158,10 @@ summary svg{width:16px;height:16px;transition:transform .15s}
 details[open] summary svg{transform:rotate(180deg)}
 .sec{display:flex;flex-direction:column;gap:20px;padding:0 25px 28px}
 .lbl{font-size:14.5px;color:var(--mute);margin-bottom:10px}
+.slider .lbl{display:flex;justify-content:space-between;margin-bottom:6px}
+.slider .lbl b{font-weight:500;color:var(--ink)}
+.slider input{width:100%;margin:0;accent-color:var(--ink);height:28px;cursor:pointer}
+.slider .ends{display:flex;justify-content:space-between;font-size:12.5px;color:var(--faint);margin-top:-2px}
 #touchBox:not(.hidden){display:flex;flex-direction:column;gap:14px;padding-top:6px}
 #touchBox .lbl{margin-bottom:0}
 .checks{display:flex;flex-direction:column;gap:16px;padding-top:4px}
@@ -292,6 +296,16 @@ details[open] summary svg{transform:rotate(180deg)}
      <label class="check"><input type="checkbox" id="invert">Invert display</label>
      <label class="check hidden" id="navRow"><input type="checkbox" id="nav">Touch buttons on the reader</label>
     </div>
+   </div>
+  </details>
+
+  <details id="pLight" class="hidden" open>
+   <summary>Light<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
+   <div class="sec checks">
+    <label class="check"><input type="checkbox" id="lon">Frontlight on</label>
+    <div class="slider"><div class="lbl"><span>Brightness</span><b id="lbriV">30%</b></div><input type="range" id="lbri" min="1" max="100" value="30"></div>
+    <div class="slider"><div class="lbl"><span>Warmth</span><b id="lwarmV">Neutral</b></div><input type="range" id="lwarm" min="0" max="100" value="50"><div class="ends"><span>Cool</span><span>Warm</span></div></div>
+    <p class="note">You can also hold the Home key on the reader to switch it on or off, or use Menu &gt; Light. It goes off when the reader turns off.</p>
    </div>
   </details>
 
@@ -461,12 +475,25 @@ function confirmBtn(btn,label,action){
 }
 $('#full').onclick=()=>api('/refresh',{method:'POST'}).then(refreshMirror).catch(()=>status('Offline','bad'));
 $('#infoScreen').onclick=()=>json('/view',{view:'info'}).then(refreshMirror).catch(()=>{});
+// Frontlight
+const warmName=w=>w<=15?'Cool':w>=85?'Warm':w<45?'Cool-ish':w>55?'Warm-ish':'Neutral';
+const pushLight=channel(o=>json('/light',o).then(r=>r.json()).then(showStatus));
+$('#lon').onchange=e=>pushLight({on:e.target.checked});
+$('#lbri').oninput=e=>{$('#lbriV').textContent=e.target.value+'%';$('#lon').checked=true;pushLight({brightness:+e.target.value})};
+$('#lwarm').oninput=e=>{$('#lwarmV').textContent=warmName(+e.target.value);pushLight({warmth:+e.target.value})};
+function paintLight(L){
+ $('#pLight').classList.toggle('hidden',!L.present);
+ if(!L.present)return;
+ $('#lon').checked=!!L.on;
+ if(document.activeElement!==$('#lbri')){$('#lbri').value=L.brightness;$('#lbriV').textContent=L.on?L.brightness+'%':'Off'}
+ if(document.activeElement!==$('#lwarm')){$('#lwarm').value=L.warmth;$('#lwarmV').textContent=warmName(L.warmth)}
+}
 $('#twake').onchange=e=>json('/touch',{wake:e.target.checked}).then(r=>r.json()).then(showStatus).catch(()=>status('Offline','bad'));
 $('#ttest').onclick=()=>json('/touch',{test:true}).then(refreshMirror).catch(()=>status('Offline','bad'));
 confirmBtn($('#off2'),'Turn off',async()=>{try{await api('/power/off',{method:'POST'})}catch(e){}$('#off').classList.remove('hidden')});
 confirmBtn($('#wifi'),'Reset Wi-Fi',async()=>{try{await api('/reset-wifi')}catch(e){}status('Restarting','busy')});
 
-const MODE={notes:'Notes',todo:'Tasks',answer:'Answer',terminal:'Terminal',waiting:'Info',timer:'Timer',menu:'Menu',touchtest:'Touch test'};
+const MODE={notes:'Notes',todo:'Tasks',answer:'Answer',terminal:'Terminal',waiting:'Info',timer:'Timer',menu:'Menu',touchtest:'Touch test',light:'Light'};
 // Changes made by touching the reader: pull them into the page.
 let lastRev=null,lastTodosRev=null;
 async function pullTasks(){
@@ -479,6 +506,7 @@ function showStatus(s){
  if(lastTodosRev!==null&&s.todosRev!==lastTodosRev)pullTasks();
  if(lastRev!==null&&s.rev!==lastRev)refreshMirror();
  lastRev=s.rev;lastTodosRev=s.todosRev;
+ paintLight(s.light||{});
  const t=s.touch||{};
  $('#touchBox').classList.toggle('hidden',!t.present);
  $('#twake').checked=!!t.wake;

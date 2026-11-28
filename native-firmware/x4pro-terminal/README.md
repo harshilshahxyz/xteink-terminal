@@ -23,6 +23,7 @@ The X4 Pro is a different device from the original X4: it uses an ESP32-S3 inste
 - **Python output:** code and its output in a terminal-style monospace view.
 - **Power off:** the current page stays on screen with an "Off" footer. E-ink needs no power to hold an image, so your to-do list stays readable while the reader sleeps. It also turns itself off at 3% battery.
 - **Text styles:** Sans, Serif or Mono (JetBrains Mono) in five sizes, plus Center (sign mode) and Invert. Settings are remembered.
+- **Frontlight:** brightness and warmth (cool white to warm), from **Menu → Light** on the reader, the **Light** panel on the page, or by holding the Home key to switch it on or off. Remembered across restarts, and always switched off when the reader turns off.
 - **Touchscreen:** a tab bar along the bottom (Notes, Tasks, Timer, Menu) with up/down arrows when there's more to scroll. Tap a task to check it off (the page updates within a few seconds), and tap timer presets and buttons. See [Touch](#touch).
 
 **On the page** (http://x4pro.local, or the IP address shown on the reader)
@@ -53,15 +54,18 @@ Everything is on screen: a tab bar along the bottom with **Notes**, **Tasks**, *
 | Tap | Tab bar | Switches view. **Menu** opens the menu; tap it again to close. |
 | Tap | A task | Checks it off, or back on. Saved, and the page picks it up. |
 | Tap | Timer screen | Presets (5, 15, 25, 50 min) when no timer is running; Pause/Resume, +1 min and Cancel while it runs; Again or Dismiss when it ends. Tapping the digits also pauses. |
-| Tap | Menu | Text size (cycles S to Huge), Full refresh, Show address, Touch test, Turn off |
+| Tap | Menu | Light, Text size (cycles S to Huge), Full refresh, Show address, Touch test, Turn off |
+| Tap | Light screen | Dimmer / Brighter and Cooler / Warmer step buttons, or tap anywhere on a bar to jump there |
 | Swipe left / right | Anywhere | Shortcut: next / previous view, including the last answer if there is one |
 | Swipe up / down | Notes, answers, tasks | Shortcut for the arrows: a page at a time |
 | Home key | Anywhere | Shortcut for Menu |
+| Hold Home key | Anywhere | Frontlight on or off |
 
 <p align="center">
   <img src="../../docs/media/screens/timer-presets.png" width="260" alt="Timer presets: 5, 15, 25 and 50 minute buttons">
   <img src="../../docs/media/screens/timer.png" width="260" alt="Running timer with Pause, +1 min and Cancel buttons">
-  <img src="../../docs/media/screens/menu.png" width="260" alt="Menu: text size, full refresh, show address, touch test, turn off">
+  <img src="../../docs/media/screens/menu.png" width="260" alt="Menu: light, text size, full refresh, show address, touch test, turn off">
+  <img src="../../docs/media/screens/light.png" width="260" alt="Light screen with brightness and warmth sliders">
 </p>
 
 **If taps land in the wrong place, run the touch test.** Open it from **Menu → Touch test** or **Device → Touch test** on the page, then tap the circle in the top-left corner. That one tap sets which way the touch panel is mounted. Then tap around: each dot should land under your finger. Tap **Done** when you're finished.
@@ -171,6 +175,7 @@ native-firmware/x4pro-terminal/test/host/run.sh
 | POST | `/todos` | `[{"t":"Buy milk","d":false}]` | Replaces the task list (up to 40 tasks), saves it and shows it. Add `?show=0` to save without switching the view. |
 | GET | `/todos` | | The saved task list |
 | POST | `/view` | `{"view":"notes"\|"todo"\|"timer"\|"info"\|"touch"}` | Switches what the reader shows (`touch` opens the touch test) |
+| POST | `/light` | `{"on":true,"brightness":40,"warmth":60}` (any subset) | Frontlight. Brightness 1 to 100, warmth 0 (cool) to 100 (warm). Setting a brightness turns it on. Saved. |
 | POST | `/touch` | `{"wake":true}` or `{"test":true}` | Tap-to-wake setting (saved), or open the touch test |
 | POST | `/style` | `{"font":"serif","size":"l","center":false,"invert":false,"statusBar":true}` | Text style. Send any subset of fields. Saved. |
 | POST | `/time` | `{"epoch":1795870000,"offset":-300,"clock24":false}` | Sets the clock and the UTC offset in minutes. The page sends this automatically. |

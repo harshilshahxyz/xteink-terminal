@@ -19,7 +19,8 @@
  *
  * Touch (GT911):
  *   Tap a task to check it off; tap timer buttons; swipe left/right to switch
- *   Notes / Tasks / Timer; swipe up/down to scroll long text; Home key: menu.
+ *   Notes / Tasks / Timer; swipe up/down to scroll long text; Home key: menu,
+ *   hold Home: frontlight on/off. Tab bar along the bottom for all of it.
  */
 
 #include <Arduino.h>
@@ -57,6 +58,7 @@
 #include <Rtc.h>
 #include <PowerManager.h>
 #include <InputManager.h>
+#include <FrontlightManager.h>
 
 #include "index_html.h"
 
@@ -137,8 +139,8 @@ Preferences prefs;
 Rtc rtc;
 BatteryMonitor* battery = nullptr;
 
-enum Mode : uint8_t { WAITING, NOTES, TODO, ANSWER, TERMINAL, TIMER, MENU, TOUCHTEST };
-const char* const MODE_NAMES[] = {"waiting", "notes", "todo", "answer", "terminal", "timer", "menu", "touchtest"};
+enum Mode : uint8_t { WAITING, NOTES, TODO, ANSWER, TERMINAL, TIMER, MENU, TOUCHTEST, LIGHT };
+const char* const MODE_NAMES[] = {"waiting", "notes", "todo", "answer", "terminal", "timer", "menu", "touchtest", "light"};
 Mode mode = WAITING;
 Mode modeBeforeMenu = NOTES;
 
@@ -160,7 +162,8 @@ const int16_t TARGET_X = 100, TARGET_Y = 150;
 
 enum HitKind : uint8_t {
     HIT_TODO, HIT_TIMER_TOGGLE, HIT_TIMER_ADD, HIT_TIMER_CANCEL, HIT_TIMER_PRESET, HIT_TIMER_AGAIN, HIT_MENU,
-    HIT_NAV, HIT_SCROLL, HIT_TEST_DONE
+    HIT_NAV, HIT_SCROLL, HIT_TEST_DONE,
+    HIT_LIGHT_TOGGLE, HIT_LIGHT_DOWN, HIT_LIGHT_UP, HIT_LIGHT_BAR, HIT_WARM_DOWN, HIT_WARM_UP, HIT_WARM_BAR
 };
 struct Hit {
     int16_t x, y, w, h;
@@ -175,8 +178,8 @@ void addHit(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t kind, uint16_t a
     if (hitCount < MAX_HITS) hits[hitCount++] = {x, y, w, h, kind, arg};
 }
 
-enum MenuItem : uint8_t { MI_NOTES, MI_TASKS, MI_TIMER, MI_SIZE, MI_REFRESH, MI_INFO, MI_TOUCH, MI_OFF };
-const char* const MENU_LABELS[] = {"Notes", "Tasks", "Timer", "Text size", "Full refresh", "Show address", "Touch test", "Turn off"};
+enum MenuItem : uint8_t { MI_NOTES, MI_TASKS, MI_TIMER, MI_LIGHT, MI_SIZE, MI_REFRESH, MI_INFO, MI_TOUCH, MI_OFF };
+const char* const MENU_LABELS[] = {"Notes", "Tasks", "Timer", "Light", "Text size", "Full refresh", "Show address", "Touch test", "Turn off"};
 const char* const SIZE_LABELS[] = {"S", "M", "L", "XL", "Huge"};
 const int16_t NAV_H = 58;
 int lastNavTimerMin = -1;
@@ -186,6 +189,17 @@ const uint16_t TIMER_PRESETS[] = {5, 15, 25, 50};
 uint8_t scrollBack = 0;
 uint8_t lastTotalLines = 0, lastPageLines = 0;
 uint8_t todoFirst = 0, todoShownEnd = 0, todoTotal = 0;
+
+// Frontlight: warm/cool LEDs (GPIO8 cool, GPIO9 warm) through the SDK.
+FrontlightManager frontlight;
+struct Light {
+    bool on = false;
+    uint8_t brightness = 30;  // 1..100, perceptual
+    uint8_t warmth = 50;      // 0 = cool, 100 = warm
+} light;
+
+// Sub-screens of the menu: closing them goes back to where you were.
+bool isMenuScreen(Mode m) { return m == MENU || m == TOUCHTEST || m == LIGHT; }
 
 // Bumped on changes made on the reader itself, so the page can catch up.
 uint32_t deviceRev = 0;
@@ -263,6 +277,7 @@ unsigned long lastWiFiCheck = 0;
 void parseTodos(const String& json);
 void goMode(Mode m);
 void startTouchTest();
+void openLight();
 
 void loadState() {
     prefs.begin("x4term", true);
@@ -280,6 +295,9 @@ void loadState() {
     touchCfg.flipX = prefs.getBool("tflipx", false);
     touchCfg.flipY = prefs.getBool("tflipy", false);
     touchCfg.wake = prefs.getBool("twake", false);
+    light.on = prefs.getBool("lon", false);
+    light.brightness = constrain(prefs.getUChar("lbri", 30), 1, 100);
+    light.warmth = min<uint8_t>(prefs.getUChar("lwarm", 50), 100);
     prefs.end();
 
     parseTodos(tj);
@@ -326,6 +344,26 @@ void saveTouch() {
     prefs.putBool("tflipy", touchCfg.flipY);
     prefs.putBool("twake", touchCfg.wake);
     prefs.end();
+}
+
+void saveLight() {
+    prefs.begin("x4term", false);
+    prefs.putBool("lon", light.on);
+    prefs.putUChar("lbri", light.brightness);
+    prefs.putUChar("lwarm", light.warmth);
+    prefs.end();
+}
+
+void applyLight() {
+    if (!frontlight.present()) return;
+    frontlight.setColorTemperature(light.warmth);
+    frontlight.setBrightness(light.on ? light.brightness : 0);
+}
+
+// Brightness steps: fine at the dim end for night reading, then tens.
+uint8_t brightnessStep(uint8_t b, int dir) {
+    if (dir > 0) return b < 5 ? 5 : b < 10 ? 10 : min(100, b / 10 * 10 + 10);
+    return b > 10 ? (uint8_t)((b - 1) / 10 * 10) : b > 5 ? 5 : 1;
 }
 
 void saveTime() {
@@ -927,6 +965,7 @@ uint8_t menuItems(uint8_t* out) {
         out[n++] = MI_TASKS;
         out[n++] = MI_TIMER;
     }
+    if (frontlight.present()) out[n++] = MI_LIGHT;
     out[n++] = MI_SIZE;
     out[n++] = MI_REFRESH;
     out[n++] = MI_INFO;
@@ -943,7 +982,7 @@ void drawMenu() {
     canvas.print("Menu");
     setFontBoth(&FreeSans9pt7b, 1);
     drawRight(navVisible() ? "Tap Menu again to close" : "Home key to close", W - MARGIN_X, top + 28);
-    uint8_t items[8];
+    uint8_t items[9];
     const uint8_t count = menuItems(items);
     const int16_t listTop = top + 46;
     const int16_t rowH = min<int>(58, (contentBottom() + 8 - listTop) / count);
@@ -957,6 +996,11 @@ void drawMenu() {
         canvas.setCursor(MARGIN_X + 8, baseline);
         canvas.print(MENU_LABELS[item]);
         int16_t cx = W - MARGIN_X - 14, cy = y + rowH / 2;
+        if (item == MI_LIGHT) {
+            setFontBoth(&FreeSans12pt7b, 1);
+            drawRight(light.on ? String(light.brightness) + "%" : String("Off"), W - MARGIN_X - 34, baseline - 2);
+            setFontBoth(&FreeSans18pt7b, 1);
+        }
         if (item == MI_SIZE) {
             // Current size, then the next one it will switch to.
             setFontBoth(&FreeSans12pt7b, 1);
@@ -1003,7 +1047,7 @@ void drawNav() {
     const int16_t capH = FreeSans12pt7b.glyph['A' - FreeSans12pt7b.first].height;
     for (uint8_t i = 0; i < 4; i++) {
         const int16_t x = i * tabsW / 4, w = (i + 1) * tabsW / 4 - x;
-        const bool active = mode == tabModes[i];
+        const bool active = mode == tabModes[i] || (i == 3 && mode == LIGHT);
         if (active) canvas.fillRoundRect(x + 6, y0 + 8, w - 12, NAV_H - 14, 8, ink());
         else if (i) canvas.drawFastVLine(x, y0 + 14, NAV_H - 26, ink());
         canvas.setTextColor(active ? paper() : ink());
@@ -1026,6 +1070,53 @@ void drawNav() {
             canvas.drawTriangle(cx, tipY, cx - s - 3, baseY, cx + s + 3, baseY, ink());
         }
     }
+}
+
+// A labelled bar you can tap anywhere on, with step buttons either side.
+void drawSlider(int16_t y, const char* label, const String& value, uint8_t pct, const char* lessTxt, const char* moreTxt,
+                uint8_t kLess, uint8_t kBar, uint8_t kMore, bool enabled) {
+    setFontBoth(&FreeSans12pt7b, 1);
+    canvas.setCursor(MARGIN_X, y);
+    canvas.print(label);
+    drawRight(value, W - MARGIN_X, y);
+    const int16_t by = y + 14, bh = 52, btnW = 110;
+    drawButton(MARGIN_X, by, btnW, bh, lessTxt, &FreeSans12pt7b, false, kLess);
+    drawButton(W - MARGIN_X - btnW, by, btnW, bh, moreTxt, &FreeSans12pt7b, false, kMore);
+    const int16_t tx = MARGIN_X + btnW + 24, tw = W - 2 * MARGIN_X - 2 * btnW - 48, ty = by + bh / 2 - 9;
+    canvas.drawRoundRect(tx, ty, tw, 18, 9, ink());
+    canvas.drawRoundRect(tx + 1, ty + 1, tw - 2, 16, 8, ink());
+    const int16_t fill = (int32_t)(tw - 8) * pct / 100;
+    if (enabled && fill > 0) canvas.fillRoundRect(tx + 4, ty + 4, max<int>(fill, 10), 10, 5, ink());
+    const int16_t kx = tx + 4 + fill;
+    canvas.fillCircle(kx, ty + 9, 14, ink());
+    canvas.fillCircle(kx, ty + 9, enabled ? 6 : 10, paper());
+    addHit(tx - 14, by - 4, tw + 28, bh + 8, kBar);
+}
+
+void drawLight() {
+    canvas.setTextColor(ink());
+    const int16_t top = contentTop();
+    setFontBoth(&FreeSans18pt7b, 1);
+    canvas.setCursor(MARGIN_X, top + 30);
+    canvas.print("Light");
+    setFontBoth(&FreeSans9pt7b, 1);
+    drawRight(navVisible() ? "Hold the Home key to switch it on or off" : "Home key to close", W - MARGIN_X, top + 28);
+    if (!frontlight.present()) {
+        setFontBoth(&FreeSans12pt7b, 1);
+        drawCentered("No frontlight found on this reader.", top + 140);
+        return;
+    }
+    const int16_t y1 = top + 78;
+    drawSlider(y1, "Brightness", light.on ? String(light.brightness) + "%" : String("Off"), light.brightness, "Dimmer",
+               "Brighter", HIT_LIGHT_DOWN, HIT_LIGHT_BAR, HIT_LIGHT_UP, light.on);
+    String warmTxt = light.warmth <= 15 ? "Cool" : light.warmth >= 85 ? "Warm" : light.warmth < 45 ? "Cool-ish"
+                     : light.warmth > 55                                ? "Warm-ish"
+                                                                        : "Neutral";
+    drawSlider(y1 + 96, "Warmth", warmTxt, light.warmth, "Cooler", "Warmer", HIT_WARM_DOWN, HIT_WARM_BAR, HIT_WARM_UP,
+               light.on);
+    const int16_t bh = 54, by = min<int>(contentBottom() - bh, y1 + 192);
+    drawButton((W - 340) / 2, by, 340, bh, light.on ? "Turn light off" : "Turn light on", &FreeSans18pt7b, true,
+               HIT_LIGHT_TOGGLE);
 }
 
 void drawTouchTest() {
@@ -1099,6 +1190,7 @@ void render() {
         case TERMINAL: drawTerminal(); break;
         case MENU: drawMenu(); break;
         case TOUCHTEST: drawTouchTest(); break;
+        case LIGHT: drawLight(); break;
     }
     if (navVisible()) drawNav();
     if (sleepingRender) hitCount = 0;
@@ -1168,7 +1260,7 @@ void holdPin(int8_t pin, uint8_t level) {
     // image with no power, so the to-do list stays readable while it sleeps.
     if (displayReady) {
         display.waitRefreshComplete();
-        if (mode == MENU || mode == TOUCHTEST) mode = modeBeforeMenu;
+        if (isMenuScreen(mode)) mode = modeBeforeMenu;
         if (mode != NOTES && mode != TODO) mode = todoCount ? TODO : NOTES;
         scrollBack = 0;
         timer = Timer();  // a sleeping reader can't count down
@@ -1194,6 +1286,7 @@ void holdPin(int8_t pin, uint8_t level) {
         digitalWrite(pin, HIGH);
         gpio_hold_en(g);
     }
+    frontlight.prepareForDeepSleep();  // drive the LEDs off and latch them through sleep
     // Tap to wake: leave the touch controller powered and wake on its INT line
     // as well as the power button. Never on a low-battery shutdown.
     const auto& tc = BoardConfig::ACTIVE.touch;
@@ -1455,6 +1548,11 @@ void handleStatus() {
     tc["wake"] = touchCfg.wake;
     tc["flipX"] = touchCfg.flipX;
     tc["flipY"] = touchCfg.flipY;
+    JsonObject lj = doc["light"].to<JsonObject>();
+    lj["present"] = frontlight.present();
+    lj["on"] = light.on;
+    lj["brightness"] = light.brightness;
+    lj["warmth"] = light.warmth;
     doc["rev"] = deviceRev;
     doc["todosRev"] = todosRev;
     doc["uptimeS"] = millis() / 1000;
@@ -1517,6 +1615,7 @@ void handleView() {
     else if (v == "info") setMode(WAITING);
     else if (v == "timer") goMode(TIMER);
     else if (v == "touch") startTouchTest();
+    else if (v == "light") openLight();
     sendNoContent();
 }
 
@@ -1639,7 +1738,7 @@ void handleTimer() {
 
 // Switch views from the reader. Entering the timer remembers where to go back.
 void goMode(Mode m) {
-    Mode from = mode == MENU || mode == TOUCHTEST ? modeBeforeMenu : mode;
+    Mode from = isMenuScreen(mode) ? modeBeforeMenu : mode;
     if (m == TIMER && from != TIMER) modeBeforeTimer = (from == NOTES || from == TODO) ? from : NOTES;
     if (m == mode) return;
     setMode(m);
@@ -1647,14 +1746,28 @@ void goMode(Mode m) {
 
 void openMenu() {
     if (mode == MENU) return;
-    modeBeforeMenu = mode == TOUCHTEST ? modeBeforeMenu : mode;
+    if (!isMenuScreen(mode)) modeBeforeMenu = mode;
     setMode(MENU);
 }
 
-void closeMenu() { setMode(modeBeforeMenu == MENU || modeBeforeMenu == TOUCHTEST ? NOTES : modeBeforeMenu); }
+void closeMenu() { setMode(isMenuScreen(modeBeforeMenu) ? NOTES : modeBeforeMenu); }
+
+void openLight() {
+    if (!isMenuScreen(mode)) modeBeforeMenu = mode;
+    setMode(LIGHT);
+}
+
+void setLight(bool on, int brightness, int warmth) {
+    light.on = on;
+    if (brightness >= 0) light.brightness = constrain(brightness, 1, 100);
+    if (warmth >= 0) light.warmth = constrain(warmth, 0, 100);
+    applyLight();
+    saveLight();
+    if (mode == LIGHT || mode == MENU) requestRedraw();
+}
 
 void startTouchTest() {
-    if (mode != MENU && mode != TOUCHTEST) modeBeforeMenu = mode;
+    if (!isMenuScreen(mode)) modeBeforeMenu = mode;
     touchTestPhase = 0;
     dotCount = 0;
     if (mode == TOUCHTEST) requestRedraw(true);
@@ -1701,6 +1814,7 @@ void menuAction(uint8_t item) {
         case MI_NOTES: goMode(NOTES); break;
         case MI_TASKS: goMode(TODO); break;
         case MI_TIMER: goMode(TIMER); break;
+        case MI_LIGHT: openLight(); break;
         case MI_SIZE:
             style.size = (style.size + 1) % SIZE_COUNT;
             styleChanged();
@@ -1775,12 +1889,26 @@ void onTap(float nx, float ny) {
             case HIT_NAV:
                 if (h.arg == 3) {
                     if (mode == MENU) closeMenu();
-                    else openMenu();
+                    else openMenu();  // from Light, goes back up to the menu
                 } else {
                     goMode(h.arg == 0 ? NOTES : h.arg == 1 ? TODO : TIMER);
                 }
                 break;
             case HIT_SCROLL: scrollBy(h.arg == 0 ? -1 : 1); break;
+            case HIT_LIGHT_TOGGLE: setLight(!light.on, -1, -1); break;
+            case HIT_LIGHT_DOWN: setLight(true, light.on ? brightnessStep(light.brightness, -1) : light.brightness, -1); break;
+            case HIT_LIGHT_UP: setLight(true, light.on ? brightnessStep(light.brightness, 1) : light.brightness, -1); break;
+            case HIT_WARM_DOWN: setLight(light.on, -1, light.warmth >= 10 ? light.warmth - 10 : 0); break;
+            case HIT_WARM_UP: setLight(light.on, -1, min(100, light.warmth + 10)); break;
+            case HIT_LIGHT_BAR:
+            case HIT_WARM_BAR: {
+                // Tap position on the bar sets the value directly.
+                const int16_t tx = h.x + 14 + 4, tw = h.w - 28 - 8;
+                int v = constrain((int)((int32_t)(x - tx) * 100 / tw), 0, 100);
+                if (h.kind == HIT_LIGHT_BAR) setLight(true, max(1, v), -1);
+                else setLight(light.on, -1, v);
+                break;
+            }
         }
         return;
     }
@@ -1791,7 +1919,7 @@ void onSwipe(float sx, float sy, float ex, float ey) {
     toScreen(sx, sy, x0, y0);
     toScreen(ex, ey, x1, y1);
     const int dx = x1 - x0, dy = y1 - y0;
-    if (mode == MENU) return;
+    if (mode == MENU || mode == LIGHT) return;
     if (mode == TOUCHTEST) {
         if (touchTestPhase == 1) closeMenu();
         return;
@@ -1826,8 +1954,14 @@ void handleTouch() {
         if (input.isTouchPressed()) input.suppressTouchContact();
         return;
     }
-    if (input.wasHomeKeyTapped() || input.wasHomeKeyLongPressed()) {
-        if (mode == MENU || mode == TOUCHTEST) closeMenu();
+    if (input.wasHomeKeyLongPressed()) {
+        // Hold Home: frontlight on/off, from anywhere.
+        if (frontlight.present()) setLight(!light.on, -1, -1);
+        deviceRev++;
+        return;
+    }
+    if (input.wasHomeKeyTapped()) {
+        if (isMenuScreen(mode)) closeMenu();
         else openMenu();
         deviceRev++;
         return;
@@ -1839,6 +1973,18 @@ void handleTouch() {
     }
     float nx, ny;
     if (input.wasTouchTap(nx, ny)) onTap(nx, ny);
+}
+
+// POST /light {"on":true,"brightness":40,"warmth":60}  (any subset)
+void handleLightPost() {
+    JsonDocument doc;
+    if (!readJsonBody(doc)) return;
+    bool on = doc["on"].is<bool>() ? doc["on"].as<bool>() : light.on;
+    int b = doc["brightness"].is<int>() ? doc["brightness"].as<int>() : -1;
+    int w = doc["warmth"].is<int>() ? doc["warmth"].as<int>() : -1;
+    if (b > 0 && !doc["on"].is<bool>()) on = true;  // moving the slider turns it on
+    setLight(on, b, w);
+    handleStatus();
 }
 
 // POST /touch {"wake":true} | {"test":true}
@@ -1885,6 +2031,7 @@ void startServer() {
     server.on("/power/off", HTTP_POST, handlePowerOff);
     server.on("/timer", HTTP_POST, handleTimer);
     server.on("/touch", HTTP_POST, handleTouchPost);
+    server.on("/light", HTTP_POST, handleLightPost);
     server.on("/reset-wifi", HTTP_GET, handleResetWiFi);
     server.onNotFound([]() { server.send(404, "text/plain", "Not found\n"); });
     server.begin();
@@ -1965,7 +2112,7 @@ void handleButtons() {
         style.size = (style.size + 1) % SIZE_COUNT;
         styleChanged();
     } else if (l == PRESS_LONG) {
-        if (mode == MENU || mode == TOUCHTEST) closeMenu();
+        if (isMenuScreen(mode)) closeMenu();
         else if (mode == TIMER) cancelTimer();
         else setMode(WAITING);
     }
@@ -1994,6 +2141,10 @@ void setup() {
     rtc.begin();
     loadTimeFromRtc();
     readBattery(true);
+
+    frontlight.begin();
+    applyLight();
+    Serial.printf("Frontlight: %s\n", frontlight.present() ? "warm/cool" : "none");
 
     // Touch (GT911) shares the same I2C bus. The SDK powers it and runs its reset.
     input.begin();

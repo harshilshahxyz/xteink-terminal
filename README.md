@@ -26,6 +26,7 @@ The reader joins your Wi-Fi and serves a control page at **http://x4pro.local**.
 | **Notes** | Type in the browser and the text streams to the e-ink screen. Saved on the reader. |
 | **Tasks** | A to-do list you manage from the page, shown on the reader as a checklist. Saved on the reader. |
 | **Timer** | A countdown in big digits with a progress bar. It runs on the reader, so it keeps going after you close the page. |
+| **Frontlight** | Brightness and warm/cool color from the reader (Menu → Light, or hold the Home key) or a slider on the page. Fine steps at the dim end for night reading. |
 | **Touchscreen** | A tab bar along the bottom of the reader (Notes, Tasks, Timer, Menu). Tap tasks to check them off, start a timer with a tap, scroll long answers with the arrows. No laptop needed. |
 | **Python** | Write Python in the browser and run it. The code and its output appear on the reader like a terminal. |
 | **Ask Claude** | Answers stream onto the reader, with web search for current info like weather and news. Uses your own API key, called from your browser. |

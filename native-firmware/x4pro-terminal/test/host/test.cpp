@@ -235,12 +235,40 @@ int main() {
     tapAt(400, H - 1 - (H - MARGIN_Y - 26)); assert(mode == TODO);
     touchCfg.flipX = touchCfg.flipY = false;
 
+    // ---- Frontlight ----
+    assert(FrontlightManager::duty == 0 && !light.on);  // off by default
+    openMenu(); tapHit(HIT_MENU, MI_LIGHT); assert(mode == LIGHT && modeBeforeMenu == TODO);
+    dump("21-light-off");
+    tapHit(HIT_LIGHT_TOGGLE, -1); assert(light.on && FrontlightManager::duty == 30 && FrontlightManager::warm == 50);
+    tapHit(HIT_LIGHT_UP, -1); assert(light.brightness == 40 && FrontlightManager::duty == 40);
+    for (int i = 0; i < 6; i++) tapHit(HIT_LIGHT_DOWN, -1);
+    assert(light.brightness == 1 && FrontlightManager::duty == 1);  // 30,20,10,5,1,1: fine steps at the dim end
+    tapHit(HIT_LIGHT_UP, -1); assert(light.brightness == 5);
+    {   // tap three quarters along the brightness bar
+        render(); const Hit* b = nullptr;
+        for (uint8_t i = 0; i < hitCount; i++) if (hits[i].kind == HIT_LIGHT_BAR) b = &hits[i];
+        assert(b); const int tx = b->x + 18, tw = b->w - 36;
+        tapAt(tx + tw * 3 / 4, b->y + b->h / 2); assert(abs(light.brightness - 75) <= 1);
+    }
+    tapHit(HIT_WARM_UP, -1); tapHit(HIT_WARM_UP, -1); assert(light.warmth == 70 && FrontlightManager::warm == 70);
+    dump("22-light-on");
+    assert(Preferences::store()["lwarm"] == "70");
+    InputManager::homeLong = true; handleTouch(); assert(!light.on && FrontlightManager::duty == 0);  // hold Home
+    InputManager::homeLong = true; handleTouch(); assert(light.on && FrontlightManager::duty == light.brightness);
+    post(handleLightPost, R"({"on":false})"); assert(!light.on && FrontlightManager::duty == 0);
+    post(handleLightPost, R"({"brightness":55})"); assert(light.on && light.brightness == 55 && FrontlightManager::duty == 55);
+    tapHit(HIT_NAV, 3); assert(mode == MENU);                 // Menu tab from Light goes up to the menu
+    dump("23-menu-with-light");
+    InputManager::home = true; handleTouch(); assert(mode == TODO);
+    int parkedBefore = FrontlightManager::parked;
+
     // Tap to wake: the INT line is armed along with the power button.
     post(handleTouchPost, R"({"wake":true})"); assert(touchCfg.wake);
     try { powerOff(); } catch (int c) { assert(c == 43); }
     assert(freeink::PowerManager::armedMask == ((1ULL << 3) | (1ULL << 10)));
     sleepingRender = false;
     try { powerOff("Battery low"); } catch (int c) { assert(c == 42); }  // never on low battery
+    assert(FrontlightManager::parked == parkedBefore + 2);  // the light is forced off for sleep
     sleepingRender = false;
 
     fprintf(stderr, "ALL CHECKS PASSED (refreshes=%d, full=%d)\n", display.refreshes, display.fullRefreshes);
