@@ -26,6 +26,7 @@ The reader joins your Wi-Fi and serves a control page at **http://x4pro.local**.
 | **Notes** | Type in the browser and the text streams to the e-ink screen. Saved on the reader. |
 | **Tasks** | A to-do list you manage from the page, shown on the reader as a checklist. Saved on the reader. |
 | **Timer** | A countdown in big digits with a progress bar. It runs on the reader, so it keeps going after you close the page. |
+| **Touchscreen** | Tap tasks to check them off, start a timer with a tap, swipe between views, scroll long answers, and use the Home key menu. No laptop needed. |
 | **Python** | Write Python in the browser and run it. The code and its output appear on the reader like a terminal. |
 | **Ask Claude** | Answers stream onto the reader, with web search for current info like weather and news. Uses your own API key, called from your browser. |
 | **Clock & battery** | A status bar with the date, time and charge. A hardware clock keeps time while the reader is off. |
@@ -34,7 +35,7 @@ The reader joins your Wi-Fi and serves a control page at **http://x4pro.local**.
 
 <p align="center">
   <img src="docs/media/screens/tasks.png" width="260" alt="To-do list with the clock and battery bar">
-  <img src="docs/media/screens/timer.png" width="260" alt="Countdown timer on the reader">
+  <img src="docs/media/screens/timer.png" width="260" alt="Countdown timer on the reader, with Pause, +1 min and Cancel buttons you can tap">
   <img src="docs/media/screens/python.png" width="260" alt="Python code and output on the reader">
 </p>
 <p align="center"><sub>Reader screens, rendered from the firmware by the host test. The device shows the same pixels.</sub></p>
@@ -49,14 +50,14 @@ The sidebar's **reader mirror** shows the exact image on the e-ink screen, sent 
 
 ## Pick your device
 
-| Device | Chip | Firmware | Notes, tasks, timer | Ask Claude & Python | Clock & battery | tmux mirror |
-|---|---|---|---|---|---|---|
-| **Xteink X4 Pro** | ESP32-S3 | [`native-firmware/x4pro-terminal`](native-firmware/x4pro-terminal/README.md) | ✓ | ✓ | ✓ | ✓ |
-| **Xteink X4** (original) | ESP32-C3 | [`native-firmware/x4-terminal`](native-firmware/x4-terminal/README.md) | — | — | — | ✓ |
+| Device | Chip | Firmware | Notes, tasks, timer | Ask Claude & Python | Clock & battery | tmux mirror | Touch |
+|---|---|---|---|---|---|---|---|
+| **Xteink X4 Pro** | ESP32-S3 | [`native-firmware/x4pro-terminal`](native-firmware/x4pro-terminal/README.md) | ✓ | ✓ | ✓ | ✓ | ✓ |
+| **Xteink X4** (original) | ESP32-C3 | [`native-firmware/x4-terminal`](native-firmware/x4-terminal/README.md) | — | — | — | ✓ | — |
 
 The two devices aren't interchangeable. The X4 Pro has a different chip, different screen wiring, and a screen controller that varies by production batch, so each one needs its own firmware.
 
-> **X4 Pro status: working on hardware**, tested on one unit (SSD1677 screen). Other production batches use different screen controllers and haven't been confirmed yet. If you try one, please open an issue.
+> **X4 Pro status: working on hardware**, tested on one unit (SSD1677 screen). Other production batches use different screen controllers and haven't been confirmed yet. Touch support is new: run the touch test once (Home key → Touch test). If you try a different batch or touch misbehaves, please open an issue.
 
 ## Quick start (X4 Pro, macOS)
 
@@ -109,9 +110,9 @@ docs/media/         Photos, demo clips, rendered screens
 ## Credits
 
 - Original firmware and tmux bridge by [Maddie D. Reese](https://github.com/maddiedreese/xteink-terminal).
-- The X4 Pro pinout, screen drivers, battery gauge and power handling come from the [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk) and its reverse-engineering notes.
+- The X4 Pro pinout, screen drivers, touch driver, battery gauge and power handling come from the [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk) and its reverse-engineering notes.
 - [JetBrains Mono](https://www.jetbrains.com/lp/mono/) by JetBrains, under the SIL Open Font License 1.1.
 - Python in the browser runs on [Pyodide](https://pyodide.org).
-- X4 Pro port, control page, timer, tasks and Claude integration by [@harshilshahxyz](https://github.com/harshilshahxyz).
+- X4 Pro port, control page, timer, tasks, touch and Claude integration by [@harshilshahxyz](https://github.com/harshilshahxyz).
 
 Not affiliated with Xteink. MIT licensed. See [LICENSE](LICENSE).

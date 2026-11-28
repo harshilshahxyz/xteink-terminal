@@ -112,5 +112,101 @@ int main() {
     assert(memcmp(server.streamed.data() + 62 + 479 * 100, canvas.getBuffer(), 100) == 0);
     FILE* bf = fopen("out/12-screen.bmp", "wb"); fwrite(server.streamed.data(), 1, server.streamed.size(), bf); fclose(bf);
 
+    // ---- Touch ----
+    assert(touchPresent);
+    auto tapAt = [](int x, int y) {
+        InputManager::tap = true; InputManager::tx = (x + 0.5f) / W; InputManager::ty = (y + 0.5f) / H;
+        handleTouch();
+    };
+    auto swipe = [](int x0, int y0, int x1, int y1) {
+        InputManager::swipe = true;
+        InputManager::sx = (float)x0 / W; InputManager::sy = (float)y0 / H;
+        InputManager::ex = (float)x1 / W; InputManager::ey = (float)y1 / H;
+        handleTouch();
+    };
+    auto tapHit = [&](uint8_t kind, int arg) {
+        render();
+        for (uint8_t i = 0; i < hitCount; i++)
+            if (hits[i].kind == kind && (arg < 0 || hits[i].arg == arg)) {
+                tapAt(hits[i].x + hits[i].w / 2, hits[i].y + hits[i].h / 2);
+                return;
+            }
+        fprintf(stderr, "no hit for kind %d arg %d (mode %d)\n", kind, arg, mode); assert(false);
+    };
+
+    // Tap a task row to check it off; the page sees todosRev change.
+    post(handleStyle, R"({"font":"sans","size":"m","center":false})");
+    post(handleTodosPost, R"([{"t":"Buy coffee beans","d":false},{"t":"Call mom at 6","d":false},{"t":"Charge the reader","d":true}])");
+    uint32_t rev0 = todosRev;
+    tapHit(HIT_TODO, 1);
+    assert(todos[1].done && todosRev == rev0 + 1 && todosJson.indexOf("\"Call mom at 6\",\"d\":true") >= 0);
+    assert(Preferences::store()["todos"] == std::string(todosJson.c_str()));  // saved
+    tapHit(HIT_TODO, 1); assert(!todos[1].done);
+    tapAt(400, 470); assert(!todos[0].done && !todos[1].done);  // empty space: nothing
+    dump("13-touch-tasks");
+
+    // Swipe left from Tasks -> Timer presets; tap 25 min.
+    swipe(600, 240, 200, 240);
+    assert(mode == TIMER && !timer.active);
+    dump("14-timer-presets");
+    tapHit(HIT_TIMER_PRESET, 25);
+    assert(timer.active && timer.running && timer.totalMs == 1500000);
+    tapHit(HIT_TIMER_ADD, -1); assert(timer.totalMs == 1560000);
+    tapHit(HIT_TIMER_TOGGLE, -1); assert(!timer.running);
+    dump("15-timer-touch-paused");
+    tapHit(HIT_TIMER_TOGGLE, -1); assert(timer.running);
+    tapHit(HIT_TIMER_CANCEL, -1); assert(!timer.active && mode == TODO);
+
+    // Finished: Again restarts the same length.
+    post(handleTimer, R"({"action":"start","seconds":300,"label":"Tea"})");
+    fakeMs += 400000; loop(); assert(timer.finished);
+    dump("16-timer-done-touch");
+    tapHit(HIT_TIMER_AGAIN, -1); assert(timer.running && timer.totalMs == 300000 && timer.label == "Tea");
+    post(handleTimer, R"({"action":"cancel"})"); assert(mode == TODO);
+
+    // Swipe right from Tasks -> Notes.
+    swipe(200, 240, 600, 240); assert(mode == NOTES);
+
+    // Long answer: swipe down to scroll back, up to return.
+    std::string longText;
+    for (int i = 1; i <= 40; i++) longText += "Line " + std::to_string(i) + " of a long answer from Claude.\n";
+    post(handleTextPost, longText.c_str(), "save", "0");
+    render(); assert(lastTotalLines > lastPageLines && scrollBack == 0);
+    swipe(400, 150, 400, 400); render(); assert(scrollBack == lastPageLines - 1);
+    dump("17-answer-scrolled");
+    for (int i = 0; i < 5; i++) swipe(400, 150, 400, 400);
+    render(); assert(scrollBack == lastTotalLines - lastPageLines);  // clamped at the top
+    for (int i = 0; i < 8; i++) swipe(400, 400, 400, 150);
+    assert(scrollBack == 0);
+
+    // Home key -> menu -> Tasks.
+    InputManager::home = true; handleTouch();
+    assert(mode == MENU && modeBeforeMenu == ANSWER);
+    dump("18-menu");
+    tapHit(HIT_MENU, MI_TASKS); assert(mode == TODO);
+    InputManager::home = true; handleTouch(); InputManager::home = true; handleTouch(); assert(mode == TODO);
+
+    // Touch test: a digitizer mounted upside down in both axes is calibrated by one tap.
+    post(handleTouchPost, R"({"test":true})");
+    assert(mode == TOUCHTEST && touchTestPhase == 0);
+    dump("19-touch-test");
+    tapAt(W - 1 - TARGET_X, H - 1 - TARGET_Y);
+    assert(touchCfg.flipX && touchCfg.flipY && touchTestPhase == 1);
+    assert(abs(dotX[0] - TARGET_X) <= 1 && abs(dotY[0] - TARGET_Y) <= 1);
+    tapAt(W - 1 - 520, H - 1 - 300); assert(abs(dotX[1] - 520) <= 1 && abs(dotY[1] - 300) <= 1);
+    tapAt(W - 1 - 640, H - 1 - 200);
+    dump("20-touch-test-dots");
+    assert(Preferences::store()["tflipx"] == "1");
+    swipe(700, 240, 100, 240); assert(mode == TODO);  // swipe finishes the test
+    touchCfg.flipX = touchCfg.flipY = false;
+
+    // Tap to wake: the INT line is armed along with the power button.
+    post(handleTouchPost, R"({"wake":true})"); assert(touchCfg.wake);
+    try { powerOff(); } catch (int c) { assert(c == 43); }
+    assert(freeink::PowerManager::armedMask == ((1ULL << 3) | (1ULL << 10)));
+    sleepingRender = false;
+    try { powerOff("Battery low"); } catch (int c) { assert(c == 42); }  // never on low battery
+    sleepingRender = false;
+
     fprintf(stderr, "ALL CHECKS PASSED (refreshes=%d, full=%d)\n", display.refreshes, display.fullRefreshes);
 }

@@ -23,6 +23,7 @@ The X4 Pro is a different device from the original X4: it uses an ESP32-S3 inste
 - **Python output:** code and its output in a terminal-style monospace view.
 - **Power off:** the current page stays on screen with an "Off" footer. E-ink needs no power to hold an image, so your to-do list stays readable while the reader sleeps. It also turns itself off at 3% battery.
 - **Text styles:** Sans, Serif or Mono (JetBrains Mono) in five sizes, plus Center (sign mode) and Invert. Settings are remembered.
+- **Touchscreen:** tap a task to check it off (the page updates within a few seconds), tap timer presets and buttons, swipe left or right to switch views, swipe up or down to scroll long text or task lists, and press the Home key for a menu. See [Touch](#touch).
 
 **On the page** (http://x4pro.local, or the IP address shown on the reader)
 - **Notes** tab: type and it streams to the reader.
@@ -31,7 +32,7 @@ The X4 Pro is a different device from the original X4: it uses an ESP32-S3 inste
 - **Python** tab: write Python and run it. It runs in your browser (Pyodide, downloaded on the first run, so it needs internet), and the code and output appear on the reader.
 - **Reader mirror:** the sidebar shows the exact image on the e-ink screen, sent by the reader itself.
 - **Ask** tab: ask Claude, optionally with web search and with your notes and tasks as context. It uses your own API key, called straight from your browser, so the reader never sees it.
-- **Display** and **Device** panels: fonts and sizes, battery, Wi-Fi signal, screen controller, full refresh, reset Wi-Fi and turn off.
+- **Display** and **Device** panels: fonts and sizes, battery, Wi-Fi signal, screen controller, full refresh, reset Wi-Fi, turn off, tap to wake and the touch test.
 
 The page sets the reader's clock and time zone every time you open it, and the reader also syncs from the internet (NTP).
 
@@ -42,6 +43,26 @@ The page sets the reader's clock and time zone every time you open it, and the r
 | Power | Switch between Notes and Tasks | 1.5 s: turn off. Press again to wake. |
 | Right | Full refresh (clears ghosting). On the timer: pause or resume. | |
 | Left | Next text size | 1 s: show the reader's address. On the timer: cancel. |
+
+**Touch**
+
+| Gesture | Where | Does |
+|---|---|---|
+| Tap | A task | Checks it off, or back on. Saved, and the page picks it up. |
+| Tap | Timer screen | Presets (5, 15, 25, 50 min) when no timer is running; Pause/Resume, +1 min and Cancel while it runs; Again or Dismiss when it ends. Tapping the digits also pauses. |
+| Swipe left / right | Anywhere | Next / previous view: Notes, Tasks, Timer, and the last answer if there is one |
+| Swipe up / down | Notes, answers, tasks | Scroll a page at a time. A bar on the right shows where you are. |
+| Home key | Anywhere | Menu: Notes, Tasks, Timer, Show address, Touch test, Turn off. Press again to close. |
+
+<p align="center">
+  <img src="../../docs/media/screens/timer-presets.png" width="260" alt="Timer presets: 5, 15, 25 and 50 minute buttons">
+  <img src="../../docs/media/screens/timer.png" width="260" alt="Running timer with Pause, +1 min and Cancel buttons">
+  <img src="../../docs/media/screens/menu.png" width="260" alt="Home key menu">
+</p>
+
+**First time: run the touch test.** Open it from the menu or from **Device → Touch test** on the page, then tap the circle in the top-left corner. That one tap sets which way the touch panel is mounted (it varies, and isn't confirmed for every unit). Then tap around: each dot should land under your finger.
+
+**Tap to wake** (Device panel, off by default) keeps the touch controller powered while the reader is off, so a tap wakes it like the power button does. It uses more battery while off, and it never arms after a low-battery shutdown.
 
 The original `mac-bridge/x4_tmux_bridge.py` still works unchanged. It sends terminal frames to `POST /frame`.
 
@@ -139,13 +160,14 @@ native-firmware/x4pro-terminal/test/host/run.sh
 | Method | Path | Body | Effect |
 |---|---|---|---|
 | GET | `/` | | The control page |
-| GET | `/status` | | JSON with the battery, time, mode, style, IP, signal and screen controller |
+| GET | `/status` | | JSON with the battery, time, mode, style, IP, signal, screen controller and touch settings. `rev` and `todosRev` go up when something changes on the reader, so the page knows to refresh. |
 | POST | `/text` | plain text | Sets Notes, saved on the reader, and shows them |
 | POST | `/text?save=0` | plain text | Shows the text once without saving it (used for Claude answers). Add `&mono=1` for monospace (used for Python). |
 | GET | `/text` | | The saved notes |
 | POST | `/todos` | `[{"t":"Buy milk","d":false}]` | Replaces the task list (up to 40 tasks), saves it and shows it. Add `?show=0` to save without switching the view. |
 | GET | `/todos` | | The saved task list |
-| POST | `/view` | `{"view":"notes"\|"todo"\|"info"}` | Switches what the reader shows |
+| POST | `/view` | `{"view":"notes"\|"todo"\|"timer"\|"info"\|"touch"}` | Switches what the reader shows (`touch` opens the touch test) |
+| POST | `/touch` | `{"wake":true}` or `{"test":true}` | Tap-to-wake setting (saved), or open the touch test |
 | POST | `/style` | `{"font":"serif","size":"l","center":false,"invert":false,"statusBar":true}` | Text style. Send any subset of fields. Saved. |
 | POST | `/time` | `{"epoch":1795870000,"offset":-300,"clock24":false}` | Sets the clock and the UTC offset in minutes. The page sends this automatically. |
 | POST | `/frame` | `{"cols":56,"rows":["..."],"cursor":[x,y]}` | Terminal frame (the original bridge protocol) |
@@ -170,6 +192,8 @@ native-firmware/x4pro-terminal/test/host/run.sh
 - **The battery shows unknown.** The fuel gauge needs a moment after the first boot. Check again a minute later.
 - **`x4pro.local` doesn't load.** Some networks block `.local` names. Use the IP address instead: hold Left on the reader to show it.
 - **Battery life.** Wi-Fi stays on while the reader is awake, so expect hours, not weeks. Turn it off when you're done; the screen keeps showing your list.
+- **Taps land in the wrong place.** Run the touch test (Home key → Touch test) and tap the circle. If the touchscreen doesn't respond at all, check `pio device monitor` for the `Touch:` line at boot and open an issue with it.
+- **The page doesn't show a task I checked on the reader.** It polls every 3 seconds while the tab is visible. If you were editing a task at that moment, it updates when you click out.
 - **The fonts are ASCII only.** Curly quotes, dashes and bullets are swapped for plain ones. Emoji and accented letters are dropped.
 
 ## Credits

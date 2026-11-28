@@ -16,6 +16,10 @@
  *   Power  short: switch Notes / Tasks     hold 1.5 s: power off (press to wake)
  *   Right  short: full refresh (clears ghosting)
  *   Left   short: next text size           hold 1 s: show connection info
+ *
+ * Touch (GT911):
+ *   Tap a task to check it off; tap timer buttons; swipe left/right to switch
+ *   Notes / Tasks / Timer; swipe up/down to scroll long text; Home key: menu.
  */
 
 #include <Arduino.h>
@@ -52,6 +56,7 @@
 #include <BatteryMonitor.h>
 #include <Rtc.h>
 #include <PowerManager.h>
+#include <InputManager.h>
 
 #include "index_html.h"
 
@@ -131,9 +136,54 @@ Preferences prefs;
 Rtc rtc;
 BatteryMonitor* battery = nullptr;
 
-enum Mode : uint8_t { WAITING, NOTES, TODO, ANSWER, TERMINAL, TIMER };
-const char* const MODE_NAMES[] = {"waiting", "notes", "todo", "answer", "terminal", "timer"};
+enum Mode : uint8_t { WAITING, NOTES, TODO, ANSWER, TERMINAL, TIMER, MENU, TOUCHTEST };
+const char* const MODE_NAMES[] = {"waiting", "notes", "todo", "answer", "terminal", "timer", "menu", "touchtest"};
 Mode mode = WAITING;
+Mode modeBeforeMenu = NOTES;
+
+// Touch. Taps are matched against regions recorded while drawing the frame
+// that is on screen, so a tap always acts on what the user sees.
+InputManager input;
+bool touchPresent = false;
+struct TouchCfg {
+    bool flipX = false;  // the X4 Pro's digitizer orientation is set by a one-tap calibration
+    bool flipY = false;
+    bool wake = false;   // keep the touch controller powered while off, so a tap wakes the reader
+} touchCfg;
+unsigned long touchIgnoreUntil = 0;
+uint8_t touchTestPhase = 0;  // 0: tap the target, 1: free tapping to check
+const uint8_t TOUCH_DOTS = 12;
+int16_t dotX[TOUCH_DOTS], dotY[TOUCH_DOTS];
+uint8_t dotCount = 0;
+const int16_t TARGET_X = 100, TARGET_Y = 150;
+
+enum HitKind : uint8_t { HIT_TODO, HIT_TIMER_TOGGLE, HIT_TIMER_ADD, HIT_TIMER_CANCEL, HIT_TIMER_PRESET, HIT_TIMER_AGAIN, HIT_MENU };
+struct Hit {
+    int16_t x, y, w, h;
+    uint8_t kind;
+    uint16_t arg;
+};
+const uint8_t MAX_HITS = 48;
+Hit hits[MAX_HITS];
+uint8_t hitCount = 0;
+
+void addHit(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t kind, uint16_t arg = 0) {
+    if (hitCount < MAX_HITS) hits[hitCount++] = {x, y, w, h, kind, arg};
+}
+
+enum MenuItem : uint8_t { MI_NOTES, MI_TASKS, MI_TIMER, MI_INFO, MI_TOUCH, MI_OFF };
+const char* const MENU_LABELS[] = {"Notes", "Tasks", "Timer", "Show address", "Touch test", "Turn off"};
+const uint8_t MENU_COUNT = 6;
+const uint16_t TIMER_PRESETS[] = {5, 15, 25, 50};
+
+// Scrolling: lines hidden below the visible window (0 = follow the end).
+uint8_t scrollBack = 0;
+uint8_t lastTotalLines = 0, lastPageLines = 0;
+uint8_t todoFirst = 0, todoShownEnd = 0, todoTotal = 0;
+
+// Bumped on changes made on the reader itself, so the page can catch up.
+uint32_t deviceRev = 0;
+uint32_t todosRev = 0;
 
 String notes;   // persisted
 String answer;  // transient text (Ask Claude, Python output); not persisted
@@ -205,6 +255,8 @@ unsigned long lastWiFiCheck = 0;
 // ============================================================================
 
 void parseTodos(const String& json);
+void goMode(Mode m);
+void startTouchTest();
 
 void loadState() {
     prefs.begin("x4term", true);
@@ -218,6 +270,9 @@ void loadState() {
     notes = prefs.getString("notes", "");
     String tj = prefs.getString("todos", "[]");
     uint8_t savedMode = prefs.getUChar("mode", NOTES);
+    touchCfg.flipX = prefs.getBool("tflipx", false);
+    touchCfg.flipY = prefs.getBool("tflipy", false);
+    touchCfg.wake = prefs.getBool("twake", false);
     prefs.end();
 
     parseTodos(tj);
@@ -254,6 +309,14 @@ void saveNotes() {
 void saveTodos() {
     prefs.begin("x4term", false);
     prefs.putString("todos", todosJson);
+    prefs.end();
+}
+
+void saveTouch() {
+    prefs.begin("x4term", false);
+    prefs.putBool("tflipx", touchCfg.flipX);
+    prefs.putBool("tflipy", touchCfg.flipY);
+    prefs.putBool("twake", touchCfg.wake);
     prefs.end();
 }
 
@@ -426,7 +489,10 @@ int16_t textWidth(const String& s) {
 // Word-wrap `src` to `maxWidth` pixels with the current font. Writes at most
 // `maxLines` lines into `lines`, keeping the newest ones when `keepEnd` (so the
 // typing point stays visible) or the first ones otherwise. Returns the count.
-uint8_t wrapText(const String& src, int16_t maxWidth, String* lines, uint8_t maxLines, bool keepEnd = true) {
+// `skipEnd` hides that many lines at the end (scrolling back); `total` gets the
+// number of wrapped lines (up to the 80-line buffer).
+uint8_t wrapText(const String& src, int16_t maxWidth, String* lines, uint8_t maxLines, bool keepEnd = true,
+                 uint8_t skipEnd = 0, uint8_t* total = nullptr) {
     const uint8_t CAP = 80;
     static String buf[CAP];
     uint8_t count = 0;
@@ -480,7 +546,9 @@ uint8_t wrapText(const String& src, int16_t maxWidth, String* lines, uint8_t max
         start = nl + 1;
     }
 
-    uint8_t first = (keepEnd && count > maxLines) ? count - maxLines : 0;
+    if (total) *total = count;
+    int firstI = keepEnd ? (int)count - (int)maxLines - (int)skipEnd : 0;
+    uint8_t first = (uint8_t)max(0, firstI);
     uint8_t n = min<int>(count - first, maxLines);
     for (uint8_t k = 0; k < n; k++) lines[k] = buf[first + k];
     return n;
@@ -573,7 +641,11 @@ void drawWaiting() {
     setFontBoth(&FreeSans12pt7b, 1);
     drawCentered("http://" + WiFi.localIP().toString(), 330);
     setFontBoth(&FreeSans9pt7b, 1);
-    drawCentered("Power: switch view / hold to turn off    Right: refresh    Left: text size", 430);
+    if (touchPresent) {
+        drawCentered("Swipe to switch views    Home key: menu    Hold power to turn off", 430);
+    } else {
+        drawCentered("Power: switch view / hold to turn off    Right: refresh    Left: text size", 430);
+    }
 }
 
 void drawText(const String& body) {
@@ -591,7 +663,15 @@ void drawText(const String& body) {
     const uint8_t MAX_LINES = 24;
     const uint8_t maxLines = (uint8_t)max<int>(1, min<int>((H - top0 - MARGIN_Y) / lineH, MAX_LINES));
     static String lines[MAX_LINES];
-    uint8_t n = wrapText(body, W - 2 * MARGIN_X, lines, maxLines);
+    uint8_t total = 0;
+    uint8_t n = wrapText(body, W - 2 * MARGIN_X, lines, maxLines, true, scrollBack, &total);
+    const uint8_t maxBack = total > maxLines ? total - maxLines : 0;
+    if (scrollBack > maxBack) {
+        scrollBack = maxBack;
+        n = wrapText(body, W - 2 * MARGIN_X, lines, maxLines, true, scrollBack, &total);
+    }
+    lastTotalLines = total;
+    lastPageLines = maxLines;
 
     // Centered style also centers the block vertically: good for signs.
     const bool center = style.center && !mono;
@@ -607,8 +687,17 @@ void drawText(const String& body) {
         caretX = x + wpx + 3;
         caretY = top + i * lineH;
     }
+    // Scroll position: a thin bar on the right edge when the text is longer than the screen.
+    if (total > maxLines && !sleepingRender) {
+        const int16_t trackTop = top0, trackH = H - MARGIN_Y - top0;
+        const int16_t thumbH = max<int>(24, trackH * maxLines / total);
+        const int16_t firstLine = total - maxLines - scrollBack;
+        const int16_t thumbY = trackTop + (int32_t)(trackH - thumbH) * firstLine / max<int>(1, total - maxLines);
+        canvas.drawFastVLine(W - 12, trackTop, trackH, ink());
+        canvas.fillRect(W - 15, thumbY, 7, thumbH, ink());
+    }
     // Caret after the last character while writing notes (not on answers or signs).
-    if (mode == NOTES && !style.center && !sleepingRender && caretY + lineH <= H) {
+    if (mode == NOTES && scrollBack == 0 && !style.center && !sleepingRender && caretY + lineH <= H) {
         canvas.fillRect(caretX, caretY + lineH / 8, 2 * styleScale(), lineH * 3 / 4, ink());
     }
 }
@@ -643,11 +732,12 @@ void drawTodos() {
     for (uint8_t i = 0; i < todoCount; i++)
         if (!todos[i].done) left++;
 
+    if (todoFirst >= todoCount) todoFirst = 0;
     int16_t y = contentTop();
     // Header
     setFontBoth(&FreeSans12pt7b, 1);
     canvas.setCursor(MARGIN_X, y + 20);
-    canvas.print("To do");
+    canvas.print(todoFirst > 0 ? "To do (continued)" : "To do");
     String summary = todoCount == 0 ? "" : left == 0 ? "All done" : String(left) + " left";
     drawRight(summary, W - MARGIN_X, y + 20);
     y += 34;
@@ -667,15 +757,20 @@ void drawTodos() {
         if (todos[i].done) order[n++] = i;
 
     static String lines[3];
-    for (uint8_t k = 0; k < n; k++) {
+    todoTotal = n;
+    todoShownEnd = n;
+    for (uint8_t k = todoFirst; k < n; k++) {
         const Todo& t = todos[order[k]];
         uint8_t nl = wrapText(t.text, W - MARGIN_X - textX, lines, 3, false);
         int16_t need = max<int>(1, nl) * lineH + 8;
-        if (y + need > bottom) {
+        if (y + need > bottom && k > todoFirst) {
+            todoShownEnd = k;
             setFontBoth(&FreeSans9pt7b, 1);
-            drawRight("+" + String(n - k) + " more", W - MARGIN_X, bottom + 4);
+            drawRight("+" + String(n - k) + (touchPresent ? " more - swipe up" : " more"), W - MARGIN_X, bottom + 4);
             return;
         }
+        // The whole row is the tap target, not just the small box.
+        addHit(0, y - 4, W, need, HIT_TODO, order[k]);
         drawCheckbox(MARGIN_X, y + (lineH - box) / 2, box, t.done);
         for (uint8_t i = 0; i < nl; i++) {
             int16_t baseline = y + i * lineH + ascent;
@@ -706,32 +801,78 @@ String formatDuration(uint32_t ms) {
     return String(buf);
 }
 
+// Rounded button with centered text, registered as a tap target.
+void drawButton(int16_t x, int16_t y, int16_t w, int16_t h, const String& label, const GFXfont* f, bool filled,
+                uint8_t kind, uint16_t arg = 0) {
+    if (filled) {
+        canvas.fillRoundRect(x, y, w, h, 10, ink());
+    } else {
+        canvas.drawRoundRect(x, y, w, h, 10, ink());
+        canvas.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 9, ink());
+    }
+    setFontBoth(f, 1);
+    const GFXglyph& g = f->glyph['0' - f->first];
+    const int16_t capH = g.height;
+    canvas.setTextColor(filled ? paper() : ink());
+    canvas.setCursor(x + (w - textWidth(label)) / 2, y + (h + capH) / 2);
+    canvas.print(label);
+    canvas.setTextColor(ink());
+    addHit(x, y, w, h, kind, arg);
+}
+
+void drawTimerPresets() {
+    const int16_t top = contentTop();
+    setFontBoth(&FreeSans18pt7b, 1);
+    drawCentered("Timer", top + 36);
+    setFontBoth(&FreeSans12pt7b, 1);
+    drawCentered("Tap a length to start", top + 72);
+    const int16_t bw = 300, bh = 104, gap = 24;
+    const int16_t x0 = (W - 2 * bw - gap) / 2, y0 = top + 96;
+    for (uint8_t i = 0; i < 4; i++) {
+        int16_t x = x0 + (i % 2) * (bw + gap), y = y0 + (i / 2) * (bh + gap);
+        drawButton(x, y, bw, bh, String(TIMER_PRESETS[i]) + " min", &FreeSans24pt7b, false, HIT_TIMER_PRESET,
+                   TIMER_PRESETS[i]);
+    }
+    setFontBoth(&FreeSans9pt7b, 1);
+    drawCentered("Any other length: use the Timer tab on the page", H - MARGIN_Y);
+}
+
 void drawTimer() {
     canvas.setTextColor(ink());
+    if (!timer.active) {
+        drawTimerPresets();
+        return;
+    }
     const int16_t top = contentTop();
     const uint32_t left = timerRemainingMs();
+    const int16_t btnH = 56, btnY = H - MARGIN_Y - btnH;
 
     // Label
     setFontBoth(&FreeSans12pt7b, 1);
     String label = timer.label.length() ? timer.label : String("Timer");
-    drawCentered(label, top + 34);
+    drawCentered(label, top + 30);
 
     if (timer.finished) {
         setFontBoth(&FreeSansBold24pt7b, 2);
-        drawCentered("Time's up", top + 190);
+        drawCentered("Time's up", top + 160);
         setFontBoth(&FreeSans12pt7b, 1);
-        drawCentered(formatDuration(timer.totalMs) + " done  -  press Right to dismiss", top + 260);
+        drawCentered(formatDuration(timer.totalMs) + " done", top + 215);
+        const int16_t bw = 300, gap = 24, x0 = (W - 2 * bw - gap) / 2;
+        drawButton(x0, btnY, bw, btnH, "Again", &FreeSans18pt7b, false, HIT_TIMER_AGAIN);
+        drawButton(x0 + bw + gap, btnY, bw, btnH, "Dismiss", &FreeSans18pt7b, true, HIT_TIMER_CANCEL);
         return;
     }
 
     // Big digits: JetBrains Mono Bold at 72 pt, drawn at native size so edges stay crisp.
+    // Tapping them pauses or resumes.
     setFontBoth(&JetBrainsMonoDigits72pt, 1);
     String digits = formatDuration(left);
-    drawCentered(digits, top + 210);
+    drawCentered(digits, top + 175);
+    addHit(MARGIN_X, top + 70, W - 2 * MARGIN_X, 120, HIT_TIMER_TOGGLE);
 
     // Progress bar
     const int16_t barW = 520, barH = 14;
-    const int16_t bx = (W - barW) / 2, by = top + 262;
+    const int16_t bx = (W - barW) / 2, by = top + 200;
     canvas.drawRect(bx, by, barW, barH, ink());
     if (timer.totalMs > 0) {
         int32_t done = (int32_t)((uint64_t)(timer.totalMs - min(left, timer.totalMs)) * (barW - 4) / timer.totalMs);
@@ -743,7 +884,7 @@ void drawTimer() {
     String line;
     struct tm lt;
     if (!timer.running) {
-        line = "Paused  -  press Right to resume";
+        line = "Paused";
     } else if (localNow(lt)) {
         time_t endT = time(nullptr) + (time_t)(left / 1000) + (time_t)tzOffsetMin * 60;
         struct tm et;
@@ -752,7 +893,75 @@ void drawTimer() {
     } else {
         line = "Running";
     }
-    drawCentered(line, by + 54);
+    drawCentered(line, by + 48);
+
+    // Buttons
+    const int16_t bw = 220, gap = 20, x0 = (W - 3 * bw - 2 * gap) / 2;
+    drawButton(x0, btnY, bw, btnH, timer.running ? "Pause" : "Resume", &FreeSans18pt7b, true, HIT_TIMER_TOGGLE);
+    drawButton(x0 + bw + gap, btnY, bw, btnH, "+1 min", &FreeSans18pt7b, false, HIT_TIMER_ADD);
+    drawButton(x0 + 2 * (bw + gap), btnY, bw, btnH, "Cancel", &FreeSans18pt7b, false, HIT_TIMER_CANCEL);
+}
+
+void drawMenu() {
+    canvas.setTextColor(ink());
+    const int16_t top = contentTop();
+    setFontBoth(&FreeSans18pt7b, 1);
+    canvas.setCursor(MARGIN_X, top + 30);
+    canvas.print("Menu");
+    setFontBoth(&FreeSans9pt7b, 1);
+    drawRight("Home key to close", W - MARGIN_X, top + 28);
+    const int16_t listTop = top + 48;
+    const int16_t rowH = min<int>(58, (H - MARGIN_Y - listTop) / MENU_COUNT);
+    const Mode current[] = {NOTES, TODO, TIMER, WAITING, TOUCHTEST, MENU};
+    setFontBoth(&FreeSans18pt7b, 1);
+    const int16_t capH = FreeSans18pt7b.glyph['A' - FreeSans18pt7b.first].height;
+    for (uint8_t i = 0; i < MENU_COUNT; i++) {
+        int16_t y = listTop + i * rowH;
+        canvas.drawFastHLine(MARGIN_X, y, W - 2 * MARGIN_X, ink());
+        if (current[i] == modeBeforeMenu) canvas.fillCircle(MARGIN_X + 10, y + rowH / 2, 5, ink());
+        canvas.setCursor(MARGIN_X + 32, y + (rowH + capH) / 2);
+        canvas.print(MENU_LABELS[i]);
+        // Chevron
+        int16_t cx = W - MARGIN_X - 14, cy = y + rowH / 2;
+        for (int8_t d = 0; d < 2; d++) {
+            canvas.drawLine(cx - 6 + d, cy - 9, cx + 2 + d, cy, ink());
+            canvas.drawLine(cx + 2 + d, cy, cx - 6 + d, cy + 9, ink());
+        }
+        addHit(0, y, W, rowH, HIT_MENU, i);
+    }
+    canvas.drawFastHLine(MARGIN_X, listTop + MENU_COUNT * rowH, W - 2 * MARGIN_X, ink());
+}
+
+void drawTouchTest() {
+    canvas.setTextColor(ink());
+    if (touchTestPhase == 0) {
+        canvas.drawCircle(TARGET_X, TARGET_Y, 30, ink());
+        canvas.drawCircle(TARGET_X, TARGET_Y, 29, ink());
+        canvas.fillCircle(TARGET_X, TARGET_Y, 6, ink());
+        canvas.drawFastHLine(TARGET_X - 44, TARGET_Y, 88, ink());
+        canvas.drawFastVLine(TARGET_X, TARGET_Y - 44, 88, ink());
+        setFontBoth(&FreeSans24pt7b, 1);
+        drawCentered("Touch test", 250);
+        setFontBoth(&FreeSans12pt7b, 1);
+        drawCentered("Tap the center of the circle", 300);
+        setFontBoth(&FreeSans9pt7b, 1);
+        drawCentered(touchPresent ? "This lines touch up with the screen." : "No touch controller found.", 340);
+        drawCentered("Home key to cancel", H - MARGIN_Y);
+        return;
+    }
+    setFontBoth(&FreeSans18pt7b, 1);
+    drawCentered("Tap anywhere", contentTop() + 40);
+    setFontBoth(&FreeSans12pt7b, 1);
+    drawCentered("Each dot should land right under your finger.", contentTop() + 76);
+    for (uint8_t i = 0; i < dotCount; i++) {
+        canvas.fillCircle(dotX[i], dotY[i], i + 1 == dotCount ? 10 : 6, ink());
+    }
+    setFontBoth(&FreeSans9pt7b, 1);
+    String info = String("Orientation: ") + (touchCfg.flipX ? "X flipped" : "X normal") + ", " +
+                  (touchCfg.flipY ? "Y flipped" : "Y normal");
+    if (dotCount) info += "    Last tap: " + String(dotX[dotCount - 1]) + ", " + String(dotY[dotCount - 1]);
+    drawCentered(info, H - MARGIN_Y - 24);
+    drawCentered("Home key or swipe to finish", H - MARGIN_Y);
 }
 
 void drawTerminal() {
@@ -771,6 +980,7 @@ void drawTerminal() {
 }
 
 void render() {
+    hitCount = 0;
     canvas.fillScreen(paper());
     if (barVisible() || sleepingRender) drawStatusBar();
     switch (mode) {
@@ -780,7 +990,10 @@ void render() {
         case TIMER: drawTimer(); break;
         case TODO: drawTodos(); break;
         case TERMINAL: drawTerminal(); break;
+        case MENU: drawMenu(); break;
+        case TOUCHTEST: drawTouchTest(); break;
     }
+    if (sleepingRender) hitCount = 0;
 }
 
 bool pushCanvas(bool full, bool async) {
@@ -828,6 +1041,16 @@ void showMessage(const char* line1, const char* line2 = nullptr, const char* lin
 // POWER
 // ============================================================================
 
+// Drive a pin and latch it through deep sleep.
+void holdPin(int8_t pin, uint8_t level) {
+    if (pin < 0) return;
+    const auto g = static_cast<gpio_num_t>(pin);
+    gpio_hold_dis(g);
+    pinMode(pin, OUTPUT);
+    digitalWrite(pin, level);
+    gpio_hold_en(g);
+}
+
 [[noreturn]] void powerOff(const char* note = nullptr) {
     Serial.println("Powering off");
     if (notesUnsaved) saveNotes();
@@ -837,7 +1060,9 @@ void showMessage(const char* line1, const char* line2 = nullptr, const char* lin
     // image with no power, so the to-do list stays readable while it sleeps.
     if (displayReady) {
         display.waitRefreshComplete();
-        if (mode == ANSWER || mode == TERMINAL || mode == WAITING || mode == TIMER) mode = todoCount ? TODO : NOTES;
+        if (mode == MENU || mode == TOUCHTEST) mode = modeBeforeMenu;
+        if (mode != NOTES && mode != TODO) mode = todoCount ? TODO : NOTES;
+        scrollBack = 0;
         timer = Timer();  // a sleeping reader can't count down
         sleepingRender = true;
         sleepNote = note;
@@ -861,6 +1086,29 @@ void showMessage(const char* line1, const char* line2 = nullptr, const char* lin
         digitalWrite(pin, HIGH);
         gpio_hold_en(g);
     }
+    // Tap to wake: leave the touch controller powered and wake on its INT line
+    // as well as the power button. Never on a low-battery shutdown.
+    const auto& tc = BoardConfig::ACTIVE.touch;
+    if (touchPresent && touchCfg.wake && !note && tc.irq >= 0 && tc.reset >= 0) {
+        holdPin(BoardConfig::ACTIVE.display.rst, HIGH);  // as powerDownRailsForSleep does for this panel
+        holdPin(BoardConfig::ACTIVE.sd.powerEnable, BoardConfig::ACTIVE.sd.powerActiveHigh ? LOW : HIGH);
+        holdPin(tc.powerEnable, tc.powerEnableActiveHigh ? HIGH : LOW);  // touch stays ON
+        holdPin(tc.reset, HIGH);
+        pinMode(tc.irq, INPUT_PULLUP);
+        // Only arm it if the INT line idles high; otherwise it would wake at once.
+        bool idle = true;
+        for (int i = 0; i < 20 && idle; i++) {
+            if (digitalRead(tc.irq) == LOW) idle = false;
+            delay(5);
+        }
+        if (idle) {
+            freeink::PowerManager::waitForPowerButtonRelease();
+            pinMode(BTN_POWER, INPUT_PULLUP);
+            freeink::PowerManager::armWakeOnPins((1ULL << BTN_POWER) | (1ULL << tc.irq), true);
+            freeink::PowerManager::deepSleep();
+        }
+        Serial.println("Touch INT not idle; waking on the power button only");
+    }
     freeink::PowerManager::powerDownRailsForSleep();
     freeink::PowerManager::deepSleepUntilPowerButton();
 }
@@ -875,6 +1123,7 @@ void setNotes(const String& t) {
     bool changed = clean != notes;
     notes = clean;
     if (changed) {
+        scrollBack = 0;
         notesUnsaved = true;
         notesChangedAt = millis();
     }
@@ -892,6 +1141,7 @@ void setAnswer(const String& t, bool mono = false) {
     String clean = cleanText(t);
     if (mode == ANSWER && clean == answer && mono == answerMono) return;
     answerMono = mono;
+    scrollBack = 0;
     if (mode != ANSWER) fullRefreshNeeded = true;
     answer = clean;
     mode = ANSWER;
@@ -927,8 +1177,22 @@ void parseTodos(const String& json) {
     serializeJson(canon, todosJson);
 }
 
+void rebuildTodosJson() {
+    JsonDocument canon;
+    JsonArray out = canon.to<JsonArray>();
+    for (uint8_t i = 0; i < todoCount; i++) {
+        JsonObject o = out.add<JsonObject>();
+        o["t"] = todos[i].text;
+        o["d"] = todos[i].done;
+    }
+    todosJson = "";
+    serializeJson(canon, todosJson);
+}
+
 void setMode(Mode m) {
     if (m == mode) return;
+    scrollBack = 0;
+    todoFirst = 0;
     mode = m;
     saveMode();
     requestRedraw(true);
@@ -1077,6 +1341,13 @@ void handleStatus() {
     tm["remainingMs"] = timerRemainingMs();
     tm["totalMs"] = timer.totalMs;
     tm["label"] = timer.label;
+    JsonObject tc = doc["touch"].to<JsonObject>();
+    tc["present"] = touchPresent;
+    tc["wake"] = touchCfg.wake;
+    tc["flipX"] = touchCfg.flipX;
+    tc["flipY"] = touchCfg.flipY;
+    doc["rev"] = deviceRev;
+    doc["todosRev"] = todosRev;
     doc["uptimeS"] = millis() / 1000;
     String body;
     serializeJson(doc, body);
@@ -1135,6 +1406,8 @@ void handleView() {
     if (v == "notes") setMode(NOTES);
     else if (v == "todo") setMode(TODO);
     else if (v == "info") setMode(WAITING);
+    else if (v == "timer") goMode(TIMER);
+    else if (v == "touch") startTouchTest();
     sendNoContent();
 }
 
@@ -1207,6 +1480,14 @@ void pauseResumeTimer() {
     requestRedraw();
 }
 
+void addToTimer(uint32_t add) {
+    if (!timer.active || timer.finished) return;
+    timer.totalMs += add;
+    if (timer.running) timer.endMs += add;
+    else timer.remainingMs += add;
+    requestRedraw();
+}
+
 void cancelTimer() {
     bool wasShowing = mode == TIMER;
     timer = Timer();
@@ -1232,17 +1513,204 @@ void handleTimer() {
     } else if (action == "pause" || action == "resume") {
         if (timer.active && (timer.running == (action == "pause"))) pauseResumeTimer();
     } else if (action == "add" && timer.active && !timer.finished) {
-        uint32_t add = (doc["seconds"] | 60) * 1000UL;
-        timer.totalMs += add;
-        if (timer.running) timer.endMs += add;
-        else timer.remainingMs += add;
-        requestRedraw();
+        addToTimer((doc["seconds"] | 60) * 1000UL);
     } else if (action == "cancel") {
         cancelTimer();
     } else {
         server.send(400, "text/plain", "Unknown action\n");
         return;
     }
+    handleStatus();
+}
+
+// ============================================================================
+// TOUCH
+// ============================================================================
+
+// Switch views from the reader. Entering the timer remembers where to go back.
+void goMode(Mode m) {
+    Mode from = mode == MENU || mode == TOUCHTEST ? modeBeforeMenu : mode;
+    if (m == TIMER && from != TIMER) modeBeforeTimer = (from == NOTES || from == TODO) ? from : NOTES;
+    if (m == mode) {
+        requestRedraw(true);
+        return;
+    }
+    setMode(m);
+}
+
+void openMenu() {
+    if (mode == MENU) return;
+    modeBeforeMenu = mode == TOUCHTEST ? modeBeforeMenu : mode;
+    setMode(MENU);
+}
+
+void closeMenu() { setMode(modeBeforeMenu == MENU || modeBeforeMenu == TOUCHTEST ? NOTES : modeBeforeMenu); }
+
+void startTouchTest() {
+    if (mode != MENU && mode != TOUCHTEST) modeBeforeMenu = mode;
+    touchTestPhase = 0;
+    dotCount = 0;
+    if (mode == TOUCHTEST) requestRedraw(true);
+    else setMode(TOUCHTEST);
+}
+
+// Normalized panel coordinates -> screen pixels, with the calibrated flips.
+void toScreen(float nx, float ny, int16_t& x, int16_t& y, bool flips = true) {
+    x = (int16_t)constrain((int)(nx * W), 0, W - 1);
+    y = (int16_t)constrain((int)(ny * H), 0, H - 1);
+    if (flips && touchCfg.flipX) x = W - 1 - x;
+    if (flips && touchCfg.flipY) y = H - 1 - y;
+}
+
+void toggleTodo(uint8_t i) {
+    if (i >= todoCount) return;
+    todos[i].done = !todos[i].done;
+    rebuildTodosJson();
+    saveTodos();
+    todosRev++;
+    requestRedraw();
+}
+
+void menuAction(uint8_t item) {
+    switch (item) {
+        case MI_NOTES: goMode(NOTES); break;
+        case MI_TASKS: goMode(TODO); break;
+        case MI_TIMER: goMode(TIMER); break;
+        case MI_INFO: goMode(WAITING); break;
+        case MI_TOUCH: startTouchTest(); break;
+        case MI_OFF:
+            closeMenu();
+            powerOffRequested = true;
+            powerOffAt = millis();
+            break;
+    }
+}
+
+void onTap(float nx, float ny) {
+    int16_t x, y;
+    if (mode == TOUCHTEST) {
+        if (touchTestPhase == 0) {
+            // One tap on the top-left target tells us how the digitizer is mounted.
+            int16_t rx, ry;
+            toScreen(nx, ny, rx, ry, false);
+            touchCfg.flipX = rx > W / 2;
+            touchCfg.flipY = ry > H / 2;
+            saveTouch();
+            touchTestPhase = 1;
+            dotCount = 0;
+            requestRedraw(true);
+        }
+        toScreen(nx, ny, x, y);
+        if (dotCount == TOUCH_DOTS) {
+            memmove(dotX, dotX + 1, sizeof(dotX[0]) * (TOUCH_DOTS - 1));
+            memmove(dotY, dotY + 1, sizeof(dotY[0]) * (TOUCH_DOTS - 1));
+            dotCount--;
+        }
+        dotX[dotCount] = x;
+        dotY[dotCount] = y;
+        dotCount++;
+        requestRedraw();
+        return;
+    }
+    toScreen(nx, ny, x, y);
+    for (int i = hitCount - 1; i >= 0; i--) {
+        const Hit& h = hits[i];
+        if (x < h.x || x >= h.x + h.w || y < h.y || y >= h.y + h.h) continue;
+        deviceRev++;
+        switch (h.kind) {
+            case HIT_TODO: toggleTodo(h.arg); break;
+            case HIT_TIMER_TOGGLE: pauseResumeTimer(); break;
+            case HIT_TIMER_ADD: addToTimer(60000); break;
+            case HIT_TIMER_CANCEL: cancelTimer(); break;
+            case HIT_TIMER_PRESET: startTimer(h.arg * 60UL, ""); break;
+            case HIT_TIMER_AGAIN: {
+                uint32_t secs = timer.totalMs / 1000;
+                String label = timer.label;
+                startTimer(max<uint32_t>(1, secs), label);
+                break;
+            }
+            case HIT_MENU: menuAction(h.arg); break;
+        }
+        return;
+    }
+}
+
+void onSwipe(float sx, float sy, float ex, float ey) {
+    int16_t x0, y0, x1, y1;
+    toScreen(sx, sy, x0, y0);
+    toScreen(ex, ey, x1, y1);
+    const int dx = x1 - x0, dy = y1 - y0;
+    if (mode == MENU) return;
+    if (mode == TOUCHTEST) {
+        if (touchTestPhase == 1) closeMenu();
+        return;
+    }
+    deviceRev++;
+    if (abs(dx) > abs(dy)) {
+        // Left/right: cycle the reader's views. Finger moving left = next.
+        Mode cycle[4] = {NOTES, TODO, TIMER, ANSWER};
+        const int n = answer.length() ? 4 : 3;
+        int idx = -1;
+        for (int i = 0; i < n; i++)
+            if (cycle[i] == mode) idx = i;
+        int next = dx < 0 ? (idx < 0 ? 0 : (idx + 1) % n) : (idx < 0 ? n - 1 : (idx + n - 1) % n);
+        if (cycle[next] == ANSWER) {
+            scrollBack = 0;
+            mode = ANSWER;
+            requestRedraw(true);
+        } else {
+            goMode(cycle[next]);
+        }
+        return;
+    }
+    // Up/down: scroll. Finger moving up shows what comes after.
+    if (mode == NOTES || mode == ANSWER) {
+        const uint8_t step = lastPageLines > 1 ? lastPageLines - 1 : 1;
+        const uint8_t maxBack = lastTotalLines > lastPageLines ? lastTotalLines - lastPageLines : 0;
+        uint8_t before = scrollBack;
+        if (dy < 0) scrollBack = scrollBack > step ? scrollBack - step : 0;
+        else scrollBack = min<int>(maxBack, scrollBack + step);
+        if (scrollBack != before) requestRedraw();
+    } else if (mode == TODO) {
+        uint8_t before = todoFirst;
+        if (dy < 0 && todoShownEnd < todoTotal) todoFirst = todoShownEnd;
+        else if (dy > 0) todoFirst = todoFirst > (todoShownEnd - todoFirst) ? todoFirst - (todoShownEnd - todoFirst) : 0;
+        if (todoFirst != before) requestRedraw();
+    }
+}
+
+void handleTouch() {
+    if (!touchPresent) return;
+    input.update();
+    if ((long)(millis() - touchIgnoreUntil) < 0) {
+        // e.g. the finger that woke the reader is still down
+        if (input.isTouchPressed()) input.suppressTouchContact();
+        return;
+    }
+    if (input.wasHomeKeyTapped() || input.wasHomeKeyLongPressed()) {
+        if (mode == MENU || mode == TOUCHTEST) closeMenu();
+        else openMenu();
+        deviceRev++;
+        return;
+    }
+    float sx, sy, ex, ey;
+    if (input.wasSwipe(sx, sy, ex, ey)) {
+        onSwipe(sx, sy, ex, ey);
+        return;
+    }
+    float nx, ny;
+    if (input.wasTouchTap(nx, ny)) onTap(nx, ny);
+}
+
+// POST /touch {"wake":true} | {"test":true}
+void handleTouchPost() {
+    JsonDocument doc;
+    if (!readJsonBody(doc)) return;
+    if (doc["wake"].is<bool>()) {
+        touchCfg.wake = doc["wake"].as<bool>();
+        saveTouch();
+    }
+    if (doc["test"] | false) startTouchTest();
     handleStatus();
 }
 
@@ -1277,6 +1745,7 @@ void startServer() {
     server.on("/refresh", HTTP_POST, handleRefresh);
     server.on("/power/off", HTTP_POST, handlePowerOff);
     server.on("/timer", HTTP_POST, handleTimer);
+    server.on("/touch", HTTP_POST, handleTouchPost);
     server.on("/reset-wifi", HTTP_GET, handleResetWiFi);
     server.onNotFound([]() { server.send(404, "text/plain", "Not found\n"); });
     server.begin();
@@ -1357,7 +1826,8 @@ void handleButtons() {
         style.size = (style.size + 1) % SIZE_COUNT;
         styleChanged();
     } else if (l == PRESS_LONG) {
-        if (mode == TIMER) cancelTimer();
+        if (mode == MENU || mode == TOUCHTEST) closeMenu();
+        else if (mode == TIMER) cancelTimer();
         else setMode(WAITING);
     }
 }
@@ -1385,6 +1855,14 @@ void setup() {
     rtc.begin();
     loadTimeFromRtc();
     readBattery(true);
+
+    // Touch (GT911) shares the same I2C bus. The SDK powers it and runs its reset.
+    input.begin();
+    touchPresent = input.hasTouch();
+    Serial.printf("Touch: %s\n", touchPresent ? "GT911 ready" : "not found");
+    if (touchPresent && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1) {
+        Serial.printf("Woke from %s\n", (esp_sleep_get_ext1_wakeup_status() >> BTN_POWER) & 1 ? "power button" : "touch");
+    }
 
     // Pick the panel driver for this unit's batch, then bring up the display.
     if (freeink::applyXteinkDisplayController()) Serial.println("Panel: UltraChip variant detected");
@@ -1418,11 +1896,13 @@ void setup() {
     startNtp();
     startServer();
     requestRedraw(mode == WAITING);
+    touchIgnoreUntil = millis() + 400;
 }
 
 void loop() {
     server.handleClient();
     handleButtons();
+    handleTouch();
 
     if (powerOffRequested && (long)(millis() - powerOffAt) >= 0) powerOff();
 

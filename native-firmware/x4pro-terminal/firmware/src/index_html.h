@@ -158,6 +158,8 @@ summary svg{width:16px;height:16px;transition:transform .15s}
 details[open] summary svg{transform:rotate(180deg)}
 .sec{display:flex;flex-direction:column;gap:20px;padding:0 25px 28px}
 .lbl{font-size:14.5px;color:var(--mute);margin-bottom:10px}
+#touchBox:not(.hidden){display:flex;flex-direction:column;gap:14px;padding-top:6px}
+#touchBox .lbl{margin-bottom:0}
 .checks{display:flex;flex-direction:column;gap:16px;padding-top:4px}
 .field input,.field select{width:100%;border:1px solid var(--strong);padding:10px 12px;background:transparent;font-size:15px;border-radius:0}
 .field .lbl{margin-bottom:8px}
@@ -320,6 +322,12 @@ details[open] summary svg{transform:rotate(180deg)}
      <button class="btn danger" id="wifi">Reset Wi-Fi</button>
     </div>
     <p class="note">When it's off, the screen keeps showing your tasks or notes. Press the power button to wake it.</p>
+    <div id="touchBox" class="hidden">
+     <div class="lbl">Touchscreen</div>
+     <label class="check"><input type="checkbox" id="twake">Tap the screen to wake</label>
+     <div class="btns"><button class="btn" id="ttest">Touch test</button></div>
+     <p class="note">On the reader: tap tasks to check them off, swipe left or right to switch views, swipe up or down to scroll, and press the Home key for the menu. Tap to wake keeps the touch controller on while the reader is off, so it uses more battery.</p>
+    </div>
    </div>
   </details>
  </aside>
@@ -451,13 +459,27 @@ function confirmBtn(btn,label,action){
 }
 $('#full').onclick=()=>api('/refresh',{method:'POST'}).then(refreshMirror).catch(()=>status('Offline','bad'));
 $('#infoScreen').onclick=()=>json('/view',{view:'info'}).then(refreshMirror).catch(()=>{});
+$('#twake').onchange=e=>json('/touch',{wake:e.target.checked}).then(r=>r.json()).then(showStatus).catch(()=>status('Offline','bad'));
+$('#ttest').onclick=()=>json('/touch',{test:true}).then(refreshMirror).catch(()=>status('Offline','bad'));
 confirmBtn($('#off2'),'Turn off',async()=>{try{await api('/power/off',{method:'POST'})}catch(e){}$('#off').classList.remove('hidden')});
 confirmBtn($('#wifi'),'Reset Wi-Fi',async()=>{try{await api('/reset-wifi')}catch(e){}status('Restarting','busy')});
 
-const MODE={notes:'Notes',todo:'Tasks',answer:'Answer',terminal:'Terminal',waiting:'Info',timer:'Timer'};
+const MODE={notes:'Notes',todo:'Tasks',answer:'Answer',terminal:'Terminal',waiting:'Info',timer:'Timer',menu:'Menu',touchtest:'Touch test'};
+// Changes made by touching the reader: pull them into the page.
+let lastRev=null,lastTodosRev=null;
+async function pullTasks(){
+ if(list.contains(document.activeElement)){setTimeout(pullTasks,2000);return}
+ try{const d=await (await api('/todos')).json();if(Array.isArray(d)){tasks=d;ls.set('x4tasks',JSON.stringify(tasks));renderTasks()}}catch(e){}
+}
 function esc(v){return String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;')}
 function showStatus(s){
  paint(s);
+ if(lastTodosRev!==null&&s.todosRev!==lastTodosRev)pullTasks();
+ if(lastRev!==null&&s.rev!==lastRev)refreshMirror();
+ lastRev=s.rev;lastTodosRev=s.todosRev;
+ const t=s.touch||{};
+ $('#touchBox').classList.toggle('hidden',!t.present);
+ $('#twake').checked=!!t.wake;
  $('#host').textContent=s.host||'x4pro.local';
  $('#mirrorMode').textContent=MODE[s.mode]||s.mode||'-';
  setTimerState(s.timer);
@@ -474,7 +496,7 @@ function showStatus(s){
   ['Address','http://'+s.host+' · '+s.ip],
   ['Battery',b.known?(b.pct+'%'+(b.charging?', charging':'')):'Unknown'],
   ['Wi-Fi',sig+' ('+s.rssi+' dBm)'],
-  ['Screen',s.controller],
+  ['Screen',s.controller+(t.present?', touch':'')],
   ['Clock',s.time&&s.time.valid?'Set':'Not set'],
   ['Uptime',fmtUptime(s.uptimeS)]];
  $('#info').innerHTML=rows.map(r=>'<span>'+esc(r[0])+'</span><span>'+esc(r[1])+'</span>').join('');
@@ -644,6 +666,8 @@ $('#pyClear').onclick=()=>{pyOut.textContent='';pyLast='';code.focus()};
  await syncTime();
  await refreshStatus();
  loadMirror();
- setInterval(()=>{refreshStatus();loadMirror()},30000);
+ setInterval(loadMirror,30000);
+ // Poll often enough that taps on the reader show up here within a few seconds.
+ setInterval(()=>{if(!document.hidden)refreshStatus()},3000);
 })();
 </script></body></html>)HTML";
