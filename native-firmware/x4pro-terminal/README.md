@@ -11,7 +11,7 @@ The X4 Pro is a different device from the original X4. It uses an ESP32-S3 inste
 Open `http://<reader-ip>/` on any computer or phone on the same Wi-Fi. The page has two tabs:
 
 - **Write.** Type, and the text streams to the reader as you go. Only one update is in flight at a time, and the newest text always wins, so the screen keeps up with the panel's real refresh speed.
-- **Ask Claude.** Ask a question and the answer streams onto the reader. Tick **Include my notes** to ask about what you wrote, and use **Keep in notes** to save the answer to the Write tab. The page calls the Claude API straight from your browser with your own API key. The key is stored only in that browser and never touches the reader.
+- **Ask Claude.** Ask a question and the answer streams onto the reader. Tick **Include my notes** to ask about what you wrote, and use **Keep in notes** to save the answer to the Write tab. **Web search**, on by default, lets Claude look up current information like weather, news and scores. Set **Your city** under API key & model for local answers. The page calls the Claude API straight from your browser with your own API key. The key is stored only in that browser and never touches the reader.
 
 Text styling, set from the page and remembered across restarts:
 
@@ -29,7 +29,7 @@ On the reader itself:
 
 ### Getting an API key
 
-Create a key in the Claude Console (console.anthropic.com → API keys), then paste it into **Ask Claude → API key & model**. API use is billed to your Console account. Haiku is the fastest and cheapest model.
+Create a key in the Claude Console (console.anthropic.com → API keys), then paste it into **Ask Claude → API key & model**. API use is billed to your Console account. Haiku is the fastest and cheapest model. Web search adds about $0.01 per search. If your organization's admin has turned web search off in the Console, untick **Web search**.
 
 ## Setup on a Mac
 

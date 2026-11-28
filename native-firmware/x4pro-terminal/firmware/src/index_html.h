@@ -63,6 +63,7 @@ kbd{font:12px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-r
   <textarea id="q" placeholder="Ask anything. The answer goes to the reader."></textarea>
   <div class="bar" style="margin-top:6px">
    <label class="tog"><input type="checkbox" id="ctx"> Include my notes</label>
+   <label class="tog"><input type="checkbox" id="web"> Web search</label>
    <span class="spacer"></span>
    <button class="btn" id="keep" disabled>Keep in notes</button>
    <button class="btn primary" id="go">Ask <kbd>⌘↵</kbd></button>
@@ -77,6 +78,8 @@ kbd{font:12px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-r
     <option value="claude-sonnet-5-5">Claude Sonnet 5.5</option>
     <option value="claude-opus-5-5">Claude Opus 5.5</option>
    </select></div>
+  <div class="field"><label for="city">Your city, for local answers like weather (optional)</label><input type="text" id="city" placeholder="Apex, NC"></div>
+  <p class="hint">Web search costs about $0.01 per search on top of normal API usage. Turn it off for questions that don't need current info.</p>
  </details>
 </section>
 
@@ -145,9 +148,33 @@ $('#clr').onclick=()=>{if(tab==='write'){t.value='';ls.set('x4text','');push('')
 const key=$('#key'),model=$('#model');
 key.value=ls.get('x4key')||'';model.value=ls.get('x4model')||'claude-haiku-5-5';
 key.onchange=()=>ls.set('x4key',key.value.trim());model.onchange=()=>ls.set('x4model',model.value);
+const web=$('#web'),city=$('#city');
+web.checked=ls.get('x4web')!=='0';city.value=ls.get('x4city')||'';
+web.onchange=()=>ls.set('x4web',web.checked?'1':'0');city.onchange=()=>ls.set('x4city',city.value.trim());
+const TZ=(()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone}catch(e){return ''}})();
+function systemPrompt(){
+ const now=new Date().toLocaleString(undefined,{weekday:'long',year:'numeric',month:'long',day:'numeric',hour:'numeric',minute:'2-digit'});
+ let s=SYSTEM+' The current date and time is '+now+(TZ?' ('+TZ+')':'')+'.';
+ if(city.value.trim())s+=' The user is in '+city.value.trim()+'.';
+ if(web.checked)s+=' Use web search for anything current: weather, news, prices, scores, hours. Do not mention that you searched; just answer.';
+ return s;
+}
 const SYSTEM='You are answering on a small 4.3-inch black-and-white e-ink screen. Reply in plain text only: no markdown, no headings, no bullet symbols other than "-", no emoji. Be brief and direct; aim for under 90 words unless the user asks for more.';
 function plain(s){return s.replace(/\*\*|__|`+/g,'').replace(/^#{1,6}\s*/gm,'').replace(/^\s*[*•]\s+/gm,'- ')}
 let asking=false,answer='',question='';
+function requestBody(content){
+ const b={model:model.value,max_tokens:1024,stream:true,system:systemPrompt(),messages:[{role:'user',content}]};
+ if(web.checked){
+  const tool={type:'web_search_20250305',name:'web_search',max_uses:3};
+  const loc={type:'approximate'};
+  if(TZ)loc.timezone=TZ;
+  const c=city.value.trim();
+  if(c){const parts=c.split(',').map(x=>x.trim());loc.city=parts[0];if(parts[1]&&parts[1].length===2)loc.region=parts[1].toUpperCase();}
+  if(loc.timezone||loc.city)tool.user_location=loc;
+  b.tools=[tool];
+ }
+ return b;
+}
 async function ask(){
  const k=key.value.trim();
  if(!k){$('#cfg').open=true;key.focus();return}
@@ -162,7 +189,7 @@ async function ask(){
   const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{
    'content-type':'application/json','x-api-key':k,'anthropic-version':'2023-06-01',
    'anthropic-dangerous-direct-browser-access':'true'},
-   body:JSON.stringify({model:model.value,max_tokens:600,stream:true,system:SYSTEM,messages:[{role:'user',content}]})});
+   body:JSON.stringify(requestBody(content))});
   if(!r.ok){let m=r.status+'';try{m=(await r.json()).error.message}catch(e){};throw new Error(m)}
   const rd=r.body.getReader(),dec=new TextDecoder();let buf='';
   while(true){
@@ -172,7 +199,10 @@ async function ask(){
     const line=buf.slice(0,i).trim();buf=buf.slice(i+1);
     if(!line.startsWith('data:'))continue;
     let ev;try{ev=JSON.parse(line.slice(5))}catch(e){continue}
-    if(ev.type==='content_block_delta'&&ev.delta&&ev.delta.type==='text_delta'){
+    if(ev.type==='content_block_start'&&ev.content_block&&ev.content_block.type==='server_tool_use'){
+     // Drop "let me search" preamble; only the answer after the search should show.
+     answer='';a.textContent='Searching the web...';push('Q: '+question+'\n\nSearching the web...');
+    }else if(ev.type==='content_block_delta'&&ev.delta&&ev.delta.type==='text_delta'){
      answer+=ev.delta.text;a.textContent=plain(answer);
      const now=Date.now();if(now-last>250){last=now;show()}
     }else if(ev.type==='error'){throw new Error(ev.error&&ev.error.message||'stream error')}
