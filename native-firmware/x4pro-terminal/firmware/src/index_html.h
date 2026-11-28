@@ -310,17 +310,22 @@ details[open] summary svg{transform:rotate(180deg)}
   </details>
 
   <details id="pAsk">
-   <summary>Claude settings<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
+   <summary>AI settings<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
    <div class="sec">
+    <div class="field"><div class="lbl">Provider</div>
+     <div class="seg" id="provider"><button data-v="anthropic">Claude</button><button data-v="openrouter">OpenRouter</button></div></div>
     <div class="field"><div class="lbl">API key</div><input type="password" id="key" placeholder="sk-ant-..." autocomplete="off"></div>
-    <div class="field"><div class="lbl">Model</div>
+    <div class="field" id="modelA"><div class="lbl">Model</div>
      <select id="model">
       <option value="claude-haiku-5-5">Claude Haiku 5.5</option>
       <option value="claude-sonnet-5-5">Claude Sonnet 5.5</option>
       <option value="claude-opus-5-5">Claude Opus 5.5</option>
      </select></div>
+    <div class="field hidden" id="modelO"><div class="lbl">Model</div>
+     <input type="text" id="orModel" list="orModels" placeholder="openrouter/auto" autocomplete="off" spellcheck="false">
+     <datalist id="orModels"></datalist></div>
     <div class="field"><div class="lbl">City, for local answers</div><input type="text" id="city" placeholder="Apex, NC"></div>
-    <p class="note">Your key stays in this browser and is only sent to api.anthropic.com. Web search costs about $0.01 per search.</p>
+    <p class="note" id="aiNote"></p>
    </div>
   </details>
 
@@ -541,11 +546,39 @@ function syncTime(){
  return json('/time',{epoch:Math.floor(Date.now()/1000),offset:-new Date().getTimezoneOffset(),clock24:hc==='h23'||hc==='h24'}).catch(()=>{});
 }
 
-// ---------- Ask Claude (browser-direct, user's own key) ----------
-const q=$('#q'),a=$('#a'),key=$('#key'),model=$('#model'),web=$('#web'),city=$('#city');
+// ---------- Ask: Claude or OpenRouter (browser-direct, user's own key) ----------
+const q=$('#q'),a=$('#a'),key=$('#key'),model=$('#model'),web=$('#web'),city=$('#city'),orModel=$('#orModel');
+let provider=ls.get('x4provider')==='openrouter'?'openrouter':'anthropic';
+const KEYS={anthropic:'x4key',openrouter:'x4orkey'};
+const NOTES={
+ anthropic:'Your key stays in this browser and is only sent to api.anthropic.com. Web search costs about $0.01 per search.',
+ openrouter:'Your key stays in this browser and is only sent to openrouter.ai. Pick any model on OpenRouter; web search is billed by OpenRouter per search.'};
+let orLoaded=false;
+async function loadOrModels(){
+ // Public list, so the box can suggest every model OpenRouter has.
+ if(orLoaded)return;orLoaded=true;
+ try{const d=await (await fetch('https://openrouter.ai/api/v1/models')).json();
+  const dl=$('#orModels');dl.innerHTML='';
+  (d.data||[]).map(m=>m.id).sort().forEach(id=>{const o=document.createElement('option');o.value=id;dl.appendChild(o)});
+ }catch(e){orLoaded=false}
+}
+function paintProvider(){
+ $$('#provider button').forEach(b=>b.classList.toggle('on',b.dataset.v===provider));
+ $('#modelA').classList.toggle('hidden',provider!=='anthropic');
+ $('#modelO').classList.toggle('hidden',provider!=='openrouter');
+ key.value=ls.get(KEYS[provider])||'';
+ key.placeholder=provider==='openrouter'?'sk-or-...':'sk-ant-...';
+ $('#aiNote').textContent=NOTES[provider];
+ q.placeholder=provider==='openrouter'?'Ask anything (via OpenRouter)...':'Ask Claude anything...';
+ if(provider==='openrouter')loadOrModels();
+}
+$$('#provider button').forEach(b=>b.onclick=()=>{provider=b.dataset.v;ls.set('x4provider',provider);paintProvider()});
+orModel.value=ls.get('x4ormodel')||'openrouter/auto';
+orModel.onchange=()=>ls.set('x4ormodel',orModel.value.trim()||'openrouter/auto');
 key.value=ls.get('x4key')||'';model.value=ls.get('x4model')||'claude-haiku-5-5';
 web.checked=ls.get('x4web')!=='0';city.value=ls.get('x4city')||'';
-key.onchange=()=>ls.set('x4key',key.value.trim());model.onchange=()=>ls.set('x4model',model.value);
+key.onchange=()=>ls.set(KEYS[provider],key.value.trim());model.onchange=()=>ls.set('x4model',model.value);
+paintProvider();
 web.onchange=()=>ls.set('x4web',web.checked?'1':'0');city.onchange=()=>ls.set('x4city',city.value.trim());
 const TZ=(()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone}catch(e){return ''}})();
 const SYSTEM='You are answering on a small 4.3-inch black-and-white e-ink screen. Reply in plain text only: no markdown, no headings, no bullet symbols other than "-", no emoji. Be brief and direct; aim for under 90 words unless the user asks for more.';
@@ -568,6 +601,20 @@ function requestBody(content){
  }
  return b;
 }
+// OpenRouter: OpenAI-style chat completions; web search is its openrouter:web_search server tool.
+function orBody(content){
+ const b={model:orModel.value.trim()||'openrouter/auto',max_tokens:1024,stream:true,
+  messages:[{role:'system',content:systemPrompt()},{role:'user',content}]};
+ if(web.checked){
+  const p={max_results:3,max_uses:3},loc={type:'approximate'};
+  if(TZ)loc.timezone=TZ;
+  const c=city.value.trim();
+  if(c){const x=c.split(',').map(y=>y.trim());loc.city=x[0];if(x[1]&&x[1].length===2)loc.region=x[1].toUpperCase()}
+  if(loc.timezone||loc.city)p.user_location=loc;
+  b.tools=[{type:'openrouter:web_search',parameters:p}];
+ }
+ return b;
+}
 function plain(s){return s.replace(/\*\*|__|`+/g,'').replace(/^#{1,6}\s*/gm,'').replace(/^\s*[*•]\s+/gm,'- ')}
 let asking=false,answer='',question='';
 async function ask(){
@@ -586,9 +633,19 @@ async function ask(){
  pushAnswer('Q: '+question+'\n\nThinking...');
  let last=0;
  try{
-  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{
-   'content-type':'application/json','x-api-key':k,'anthropic-version':'2023-06-01',
-   'anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify(requestBody(content))});
+  const or=provider==='openrouter';
+  const orFetch=body=>fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{
+     'Content-Type':'application/json','Authorization':'Bearer '+k},body:JSON.stringify(body)});
+  let r=or
+   ?await orFetch(orBody(content))
+   :await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{
+     'content-type':'application/json','x-api-key':k,'anthropic-version':'2023-06-01',
+     'anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify(requestBody(content))});
+  if(or&&!r.ok&&web.checked){
+   // Some OpenRouter models can't use tools: try once more without web search.
+   let m='';try{m=(await r.clone().json()).error.message||''}catch(e){}
+   if(/tool/i.test(m)){const b=orBody(content);delete b.tools;r=await orFetch(b)}
+  }
   if(!r.ok){let m=r.status+'';try{m=(await r.json()).error.message}catch(e){};throw new Error(m)}
   const rd=r.body.getReader(),dec=new TextDecoder();let buf='';
   while(true){
@@ -596,8 +653,19 @@ async function ask(){
    buf+=dec.decode(value,{stream:true});
    let i;while((i=buf.indexOf('\n'))>=0){
     const line=buf.slice(0,i).trim();buf=buf.slice(i+1);
-    if(!line.startsWith('data:'))continue;
-    let ev;try{ev=JSON.parse(line.slice(5))}catch(e){continue}
+    if(!line.startsWith('data:'))continue;  // also skips OpenRouter's ': OPENROUTER PROCESSING' keep-alives
+    const data=line.slice(5).trim();
+    if(data==='[DONE]')continue;
+    let ev;try{ev=JSON.parse(data)}catch(e){continue}
+    if(or){
+     if(ev.error)throw new Error(ev.error.message||'stream error');
+     const d=ev.choices&&ev.choices[0]&&ev.choices[0].delta;
+     if(d&&d.content){
+      answer+=d.content;a.textContent=plain(answer);
+      const now=Date.now();if(now-last>250){last=now;show()}
+     }
+     continue;
+    }
     if(ev.type==='content_block_start'&&ev.content_block&&ev.content_block.type==='server_tool_use'){
      answer='';a.textContent='Searching the web…';pushAnswer('Q: '+question+'\n\nSearching the web...');
     }else if(ev.type==='content_block_delta'&&ev.delta&&ev.delta.type==='text_delta'){

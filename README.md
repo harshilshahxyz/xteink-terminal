@@ -2,7 +2,7 @@
 
 [![X4 Pro firmware](https://github.com/harshilshahxyz/xteink-terminal/actions/workflows/x4pro.yml/badge.svg)](https://github.com/harshilshahxyz/xteink-terminal/actions/workflows/x4pro.yml)
 
-Turn an Xteink e-reader into a small Wi-Fi e-ink screen for your desk. From any browser you can type notes, keep a to-do list, run a timer, ask Claude or run Python, and it all shows up on the reader. You can also mirror a terminal window from your computer.
+Turn an Xteink e-reader into a small Wi-Fi e-ink screen for your desk. From any browser you can type notes, keep a to-do list, run a timer, ask Claude (or any model via OpenRouter) or run Python, and it all shows up on the reader. You can also mirror a terminal window from your computer.
 
 <p align="center">
   <img src="docs/media/hero.jpg" width="640" alt="Typing on a MacBook in the browser; the words WE OUT HERE appear on the X4 Pro e-ink screen beside it">
@@ -29,7 +29,7 @@ The reader joins your Wi-Fi and serves a control page at **http://x4pro.local**.
 | **Frontlight** | Brightness and warm/cool color from the reader (Menu → Light, or hold the Home key) or a slider on the page. Fine steps at the dim end for night reading. |
 | **Touchscreen** | A tab bar along the bottom of the reader (Notes, Tasks, Timer, Menu). Tap tasks to check them off, start a timer with a tap, scroll long answers with the arrows. No laptop needed. |
 | **Python** | Write Python in the browser and run it. The code and its output appear on the reader like a terminal. |
-| **Ask Claude** | Answers stream onto the reader, with web search for current info like weather and news. Uses your own API key, called from your browser. |
+| **Ask Claude or any model** | Answers stream onto the reader, with web search for current info like weather and news. Use Claude directly, or any model through OpenRouter. Your own API key, called from your browser. |
 | **Clock & battery** | A status bar with the date, time and charge. A hardware clock keeps time while the reader is off. |
 | **Power off** | Your list stays on screen with no power, because that's how e-ink works. Press the power button to wake it. |
 | **Terminal mirror** | `mac-bridge/x4_tmux_bridge.py` sends a `tmux` pane to the reader. Works on both devices. |

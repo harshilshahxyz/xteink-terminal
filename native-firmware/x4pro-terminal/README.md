@@ -32,7 +32,7 @@ The X4 Pro is a different device from the original X4: it uses an ESP32-S3 inste
 - **Timer** tab: presets (5, 15, 25, 50 min) or a custom length, an optional label, and pause, +1 min and cancel.
 - **Python** tab: write Python and run it. It runs in your browser (Pyodide, downloaded on the first run, so it needs internet), and the code and output appear on the reader.
 - **Reader mirror:** the sidebar shows the exact image on the e-ink screen, sent by the reader itself.
-- **Ask** tab: ask Claude, optionally with web search and with your notes and tasks as context. It uses your own API key, called straight from your browser, so the reader never sees it.
+- **Ask** tab: ask Claude, or any model on OpenRouter, optionally with web search and with your notes and tasks as context. It uses your own API key, called straight from your browser, so the reader never sees it.
 - **Display** and **Device** panels: fonts and sizes, battery, Wi-Fi signal, screen controller, full refresh, reset Wi-Fi, turn off, tap to wake and the touch test.
 
 The page sets the reader's clock and time zone every time you open it, and the reader also syncs from the internet (NTP).
@@ -141,9 +141,14 @@ The first time it boots, the reader says **WiFi setup**. Join the network **X4-T
 
 Open **http://x4pro.local** in a browser. If your network doesn't support `.local` names, use the IP address shown on the reader. To see the address again, hold **Left** for a second.
 
-### Getting a Claude API key
+### Getting an API key
 
-Create a key in the Claude Console (console.anthropic.com → API keys) and paste it into **Claude settings** on the page. API use is billed to your Console account. Haiku is the fastest and cheapest model. Web search adds about $0.01 per search. If your organization's admin has turned web search off, untick **Web search**.
+Open **AI settings** on the page and pick a provider.
+
+- **Claude:** create a key in the Claude Console (console.anthropic.com → API keys) and paste it in. API use is billed to your Console account. Haiku is the fastest and cheapest model. Web search adds about $0.01 per search. If your organization's admin has turned web search off, untick **Web search**.
+- **OpenRouter:** create a key at openrouter.ai (Settings → Keys) and paste it in. The model box suggests every model OpenRouter lists as you type; `openrouter/auto` lets OpenRouter choose. Web search uses OpenRouter's web search tool and is billed by OpenRouter. If the model you pick can't use tools, the page asks again without web search.
+
+Each provider keeps its own key in the browser, so you can switch back and forth.
 
 ## Going back to CrossPoint
 
