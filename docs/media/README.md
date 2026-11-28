@@ -1,10 +1,18 @@
-# Media checklist
+# Media
 
-Screenshots and the demo video for the main README. Save them in this folder with these exact names, then uncomment the matching block in the main `README.md`.
+Images used in the main README:
+
+- `hero.jpg`: the typing page on a MacBook with the X4 Pro beside it
+- `demo-weather.gif`: Ask Claude with web search
+- `demo-christmas.gif`: Ask Claude using today's date
+
+Keep GIFs under about 3 MB: 340px wide at 8 fps with a 64-color palette works well. The ffmpeg command is at the bottom of this file.
+
+## Still wanted
 
 | File | What to capture | Tips |
 |---|---|---|
-| `reader-typing.jpg` | The X4 Pro showing a few lines of typed text | Use daylight or the front light, shoot straight on, and keep the reader filling most of the frame. About 1200px wide is enough. |
+| `reader-closeup.jpg` | The X4 Pro showing a few lines of typed text | Use daylight or the front light, shoot straight on, and keep the reader filling most of the frame. About 1200px wide is enough. |
 | `typing-page.png` | The browser typing page with some text in it | `Cmd+Shift+4`, then press Space and click the browser window. |
 | `reader-tmux.jpg` | The reader mirroring a terminal, for example with `htop` or a shell prompt | Optional. |
 | `wifi-setup.jpg` | The reader's "WiFi setup / Join this network" screen | Optional. Helps first-time users. |
@@ -23,4 +31,10 @@ To shrink a video first:
 
 ```sh
 ffmpeg -i demo.mov -vf "scale=1280:-2" -c:v libx264 -crf 28 -preset veryfast -an demo.mp4
+```
+
+To make a GIF from a clip:
+
+```sh
+ffmpeg -i demo.mp4 -vf "fps=8,scale=340:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=64:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle" demo.gif
 ```

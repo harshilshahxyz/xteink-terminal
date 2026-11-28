@@ -2,14 +2,18 @@
 
 Turn an Xteink X4 or X4 Pro e-reader into a small Wi-Fi e-ink screen for your words. Type in a browser and it shows up on the reader. Or mirror a terminal window from your computer.
 
-<!-- MEDIA: replace this comment with the demo video once it's recorded (see docs/media/README.md) -->
-
-<!--
 <p align="center">
-  <img src="docs/media/reader-typing.jpg" width="420" alt="X4 Pro showing typed text">
-  <img src="docs/media/typing-page.png" width="420" alt="Typing page in a browser">
+  <img src="docs/media/hero.jpg" width="640" alt="Typing on a MacBook in the browser; the words WE OUT HERE appear on the X4 Pro e-ink screen beside it">
 </p>
--->
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="docs/media/demo-weather.gif" width="320" alt="Asking Claude about the weather in Apex, NC; the reader shows Thinking, then Searching the web, then the forecast"><br><sub><b>Ask Claude, with web search.</b> The reader shows Thinking…, then Searching the web…, then the forecast.</sub></td>
+    <td align="center" width="50%"><img src="docs/media/demo-christmas.gif" width="320" alt="Asking how many days until Christmas; the reader answers with today's date and the countdown"><br><sub><b>Knows today's date.</b> "How many days till Christmas?"</sub></td>
+  </tr>
+</table>
+
+<sub>Typing is sped up in the clips. The answers appear at real e-ink speed.</sub>
 
 ## Pick your device
 
