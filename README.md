@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/media/logo.svg" width="96" height="96" alt="X4 Pro Terminal logo: an e-reader showing a checked task and a cursor"></p>
+
 # XTeInk Terminal
 
 [![X4 Pro firmware](https://github.com/harshilshahxyz/xteink-terminal/actions/workflows/x4pro.yml/badge.svg)](https://github.com/harshilshahxyz/xteink-terminal/actions/workflows/x4pro.yml)

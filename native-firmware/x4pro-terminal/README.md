@@ -1,3 +1,5 @@
+<img src="../../docs/media/logo.svg" width="72" height="72" align="right" alt="">
+
 # XTeInk X4 Pro Terminal
 
 Firmware that turns the **Xteink X4 Pro** into a small Wi-Fi e-ink screen. You can show notes, a to-do list, answers from Claude, or a mirrored terminal on it. You control it from a page in any browser at **http://x4pro.local**.

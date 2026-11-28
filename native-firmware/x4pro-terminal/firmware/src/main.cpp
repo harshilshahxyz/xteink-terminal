@@ -678,16 +678,33 @@ void drawStatusBar() {
     canvas.drawFastHLine(MARGIN_X, BAR_H, W - 2 * MARGIN_X, ink());
 }
 
+// The project logo (docs/media/favicon.svg, drawn on a 64-unit grid) at any size.
+void drawLogo(int16_t x, int16_t y, int16_t size) {
+    const float k = size / 64.0f;
+    auto R = [k](float v) { return (int16_t)lroundf(v * k); };
+    canvas.fillRoundRect(x, y, size, size, R(14), ink());
+    canvas.fillRoundRect(x + R(6), y + R(13), R(52), R(38), R(6), paper());
+    canvas.fillRoundRect(x + R(12), y + R(20), R(10), R(10), R(2), ink());
+    for (int16_t t = -R(1); t <= R(1); t++) {  // check mark, ~2 units thick
+        canvas.drawLine(x + R(14.5f), y + R(25) + t, x + R(16.7f), y + R(27.2f) + t, paper());
+        canvas.drawLine(x + R(16.7f), y + R(27.2f) + t, x + R(20.3f), y + R(22.6f) + t, paper());
+    }
+    canvas.fillRoundRect(x + R(25), y + R(23.5f), R(27), R(4), R(2), ink());
+    canvas.fillRoundRect(x + R(12), y + R(36), R(20), R(4), R(2), ink());
+    canvas.fillRect(x + R(35), y + R(33), max<int16_t>(2, R(2.5f)), R(10), ink());
+}
+
 void drawWaiting() {
     canvas.setTextColor(ink());
+    drawLogo((W - 72) / 2, 56, 72);
     setFontBoth(&FreeSans24pt7b, 1);
-    drawCentered("X4 Pro Terminal", 160);
+    drawCentered("X4 Pro Terminal", 176);
     setFontBoth(&FreeSans12pt7b, 1);
-    drawCentered("Open one of these in a browser:", 225);
+    drawCentered("Open one of these in a browser:", 238);
     setFontBoth(&FreeSans18pt7b, 1);
-    drawCentered(String("http://") + HOSTNAME + ".local", 285);
+    drawCentered(String("http://") + HOSTNAME + ".local", 296);
     setFontBoth(&FreeSans12pt7b, 1);
-    drawCentered("http://" + WiFi.localIP().toString(), 330);
+    drawCentered("http://" + WiFi.localIP().toString(), 340);
     setFontBoth(&FreeSans9pt7b, 1);
     if (navVisible()) {
         drawCentered("Tap Notes, Tasks or Timer below. Hold the power button to turn off.", 395);

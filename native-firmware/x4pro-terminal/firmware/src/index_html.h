@@ -7,6 +7,7 @@ const char INDEX_HTML[] = R"HTML(<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23111'/%3E%3Crect x='6' y='13' width='52' height='38' rx='6' fill='%23fff'/%3E%3Crect x='12' y='20' width='10' height='10' rx='2' fill='%23111'/%3E%3Cpath d='M14.5 25l2.2 2.2 3.6-4.6' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='25' y='23.5' width='27' height='4' rx='2' fill='%23111'/%3E%3Crect x='12' y='36' width='20' height='4' rx='2' fill='%23111'/%3E%3Crect x='35' y='33' width='2.5' height='10' fill='%23111'/%3E%3C/svg%3E">
 <title>X4 Pro Terminal</title>
 <script>try{const t=localStorage.getItem('x4theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <style>
@@ -39,7 +40,7 @@ button{cursor:pointer}
 
 /* Header */
 header{display:flex;align-items:center;gap:14px;height:64px;padding:0 30px;border-bottom:1px solid var(--line)}
-.mark{width:26px;height:22px;flex:none}
+.mark{width:30px;height:30px;flex:none}
 h1{font-size:20px;font-weight:600;letter-spacing:-.015em;margin:0;white-space:nowrap}
 .host{font:13px var(--mono);color:var(--mute)}
 .vsep{width:1px;height:26px;background:var(--line)}
@@ -195,7 +196,7 @@ details[open] summary svg{transform:rotate(180deg)}
 <div class="app">
 
 <header>
- <svg class="mark" viewBox="0 0 26 22" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="1" width="24" height="20" rx="3.5"/><path d="M7 8h12M7 12h12M7 16h8" stroke-linecap="round"/></svg>
+ <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width='64' height='64' rx='14' fill='#111'/><rect x='6' y='13' width='52' height='38' rx='6' fill='#fff'/><rect x='12' y='20' width='10' height='10' rx='2' fill='#111'/><path d='M14.5 25l2.2 2.2 3.6-4.6' fill='none' stroke='#fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/><rect x='25' y='23.5' width='27' height='4' rx='2' fill='#111'/><rect x='12' y='36' width='20' height='4' rx='2' fill='#111'/><rect x='35' y='33' width='2.5' height='10' fill='#111'/></svg>
  <h1>X4 Pro Terminal</h1>
  <span class="host" id="host">x4pro.local</span>
  <span class="vsep"></span>

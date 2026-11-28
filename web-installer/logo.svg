@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="X4 Pro Terminal">
+  <rect width="1024" height="1024" rx="224" fill="#111111"/>
+  <rect x="96" y="212" width="832" height="600" rx="80" fill="#f4f3ee"/>
+  <rect x="164" y="276" width="696" height="472" rx="16" fill="#ffffff" stroke="#111111" stroke-width="12"/>
+  <rect x="224" y="348" width="84" height="84" rx="14" fill="#111111"/>
+  <path d="M243 392l18 18 30-38" fill="none" stroke="#ffffff" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="349" y="377" width="417" height="26" rx="13" fill="#9a9a96"/>
+  <rect x="231" y="495" width="70" height="70" rx="9" fill="none" stroke="#111111" stroke-width="14"/>
+  <rect x="349" y="514" width="327" height="32" rx="16" fill="#111111"/>
+  <rect x="224" y="654" width="300" height="32" rx="16" fill="#111111"/>
+  <rect x="554" y="622" width="18" height="96" fill="#111111"/>
+</svg>
