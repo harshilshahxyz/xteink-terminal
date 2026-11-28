@@ -7,178 +7,240 @@ const char INDEX_HTML[] = R"HTML(<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f4f1ea">
-<title>X4 Pro</title>
+<meta name="theme-color" content="#ffffff">
+<title>X4 Pro Terminal</title>
 <style>
-:root{--bg:#f4f1ea;--card:#fffdf8;--ink:#1d1c1a;--mute:#7a756c;--faint:#a9a399;--line:#e4dfd4;--acc:#1d1c1a;--accInk:#fffdf8;--ok:#2f7d4f;--warn:#b7791f;--bad:#b3412e;--sel:rgba(0,0,0,.05)}
-@media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1d1d1b;--ink:#eceae4;--mute:#9b968c;--faint:#6d6961;--line:#302f2c;--acc:#eceae4;--accInk:#141413;--sel:rgba(255,255,255,.05)}}
+:root{
+ --bg:#fff;--ink:#141414;--mute:#6e6e6e;--faint:#a3a3a3;--line:#e3e3e3;--strong:#c9c9c9;
+ --ok:#2e9e4f;--warn:#c48a1a;--bad:#c2412d;--hover:rgba(0,0,0,.035);
+ --sans:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",system-ui,sans-serif;
+ --serif:"Iowan Old Style","Charter","Georgia","Times New Roman",serif;
+ --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+ --check:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+@media (prefers-color-scheme:dark){:root{
+ --bg:#121212;--ink:#ececec;--mute:#9a9a9a;--faint:#676767;--line:#2a2a2a;--strong:#3d3d3d;--hover:rgba(255,255,255,.04);
+ --check:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23121212' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}}
 *{box-sizing:border-box}
-html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
 button,input,textarea,select{font:inherit;color:inherit}
-.wrap{max-width:780px;margin:0 auto;padding:20px 16px 48px}
-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
-.brand{display:flex;align-items:center;gap:10px}
-.logo{width:30px;height:22px;border:2px solid var(--ink);border-radius:5px;position:relative}
-.logo::after{content:"";position:absolute;left:5px;right:5px;top:5px;height:2px;background:var(--ink);box-shadow:0 5px 0 var(--ink)}
-h1{font-size:16px;font-weight:650;margin:0;letter-spacing:-.01em}
-.sub{font-size:12px;color:var(--mute)}
-.chip{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--mute);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:5px 11px;white-space:nowrap}
-.dot{width:7px;height:7px;border-radius:50%;background:var(--faint);flex:none}
-.dot.ok{background:var(--ok)}.dot.busy{background:var(--warn)}.dot.bad{background:var(--bad)}
-.bat{display:inline-flex;align-items:center;gap:5px}
-.bat i{display:inline-block;width:20px;height:10px;border:1.5px solid currentColor;border-radius:2px;position:relative}
-.bat i::after{content:"";position:absolute;right:-4px;top:2px;width:2px;height:4px;background:currentColor;border-radius:0 1px 1px 0}
-.bat b{position:absolute;left:1px;top:1px;bottom:1px;background:currentColor;border-radius:1px}
-.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--line);padding:3px;border-radius:11px;margin-bottom:12px}
-.tab{border:0;background:transparent;color:var(--mute);font-weight:560;padding:8px 0;border-radius:8px;cursor:pointer}
-.tab.on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+button{cursor:pointer}
 .hidden{display:none!important}
-textarea{width:100%;background:transparent;border:0;outline:0;resize:none}
-#notes{min-height:44vh;font-size:17px;line-height:1.55}
-#q{min-height:80px}
-.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.spacer{flex:1}
-.btn{border:1px solid var(--line);background:var(--card);padding:6px 12px;border-radius:9px;cursor:pointer;font-size:13.5px}
-.btn:hover{background:var(--sel)}
-.btn.primary{background:var(--acc);color:var(--accInk);border-color:var(--acc);font-weight:600}
-.btn.danger{color:var(--bad)}
-.btn.armed{background:var(--bad);border-color:var(--bad);color:#fff}
-.btn:disabled{opacity:.45;cursor:default}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--card)}
-.seg button{border:0;background:transparent;color:var(--mute);font-size:13.5px;padding:6px 11px;cursor:pointer;border-right:1px solid var(--line)}
-.seg button:last-child{border-right:0}
-.seg button.on{background:var(--acc);color:var(--accInk)}
-.tog{display:inline-flex;align-items:center;gap:6px;font-size:13.5px;color:var(--mute);cursor:pointer;user-select:none}
-.tog input{accent-color:var(--acc)}
-.foot{font-size:12.5px;color:var(--mute);margin-top:8px}
+.wrap{max-width:1120px;margin:0 auto;padding:22px 32px 48px}
+
+/* Header */
+header{display:flex;align-items:center;gap:16px;height:44px}
+.mark{width:30px;height:22px;flex:none;color:var(--ink)}
+h1{font-size:19px;font-weight:650;letter-spacing:-.015em;margin:0;white-space:nowrap}
+.host{font:14px var(--mono);color:var(--mute);margin-left:6px}
+.status{margin-left:auto;display:flex;align-items:center;gap:14px;color:var(--mute);font-size:14px;white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--faint)}
+.dot.ok{background:var(--ok)}.dot.busy{background:var(--warn)}.dot.bad{background:var(--bad)}
+.conn{display:flex;align-items:center;gap:8px}
+.sep{width:1px;height:18px;background:var(--strong)}
+.bat{display:flex;align-items:center;gap:8px}
+.bat svg{width:26px;height:14px}
+
+/* Tabs */
+nav{display:flex;gap:34px;border-bottom:1px solid var(--strong);margin-top:22px}
+.tab{background:none;border:0;padding:10px 2px 12px;font-size:17px;color:var(--mute);position:relative}
+.tab.on{color:var(--ink);font-weight:600}
+.tab.on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:3px;background:var(--ink)}
+.tab:hover{color:var(--ink)}
+
+/* Layout */
+.main{display:grid;grid-template-columns:minmax(0,1fr) 360px;align-items:start}
+.pane{padding:22px 32px 0 0;min-height:68vh;display:flex;flex-direction:column}
+aside{border-left:1px solid var(--line);padding:6px 0 0 32px;min-height:68vh}
+@media (max-width:880px){
+ .wrap{padding:16px 18px 40px}
+ .main{grid-template-columns:1fr}
+ .pane{padding-right:0;min-height:56vh}
+ aside{border-left:0;border-top:1px solid var(--line);padding:6px 0 0;min-height:0;margin-top:20px}
+ .host{display:none}
+ h1{font-size:17px}
+ #st{display:none}
+ .pane{min-height:44vh}
+}
+
+/* Writing surfaces */
+.editor{flex:1;width:100%;border:0;outline:0;resize:none;background:transparent;font:20px/1.6 var(--serif);padding:2px 0;min-height:52vh}
+.editor::placeholder{color:var(--faint)}
+.editor.f-sans{font-family:var(--sans);font-size:18px}
+.editor.f-mono{font-family:var(--mono);font-size:16px}
+.foot{display:flex;align-items:center;gap:14px;border-top:1px solid var(--line);padding:14px 0 0;margin-top:16px;color:var(--mute);font:15px var(--serif)}
+.foot .vr{width:1px;height:16px;background:var(--strong)}
+.foot .grow{flex:1}
+.link{background:none;border:0;padding:0;color:var(--mute);font:inherit}
+.link:hover{color:var(--ink)}
+.link:disabled{opacity:.4;cursor:default}
+
 /* Tasks */
-.add{display:flex;gap:8px;margin-bottom:6px}
-.add input{flex:1;border:1px solid var(--line);background:transparent;border-radius:10px;padding:9px 12px;outline:0}
-.add input:focus{border-color:var(--mute)}
-ul.tasks{list-style:none;margin:6px 0 0;padding:0}
-.task{display:flex;align-items:center;gap:10px;padding:7px 4px;border-radius:9px}
-.task:hover{background:var(--sel)}
-.task.drag{opacity:.4}
-.task .grip{cursor:grab;color:var(--faint);font-size:14px;width:12px;text-align:center;user-select:none}
-.task input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc);flex:none;cursor:pointer}
-.task input.t{flex:1;border:0;background:transparent;outline:0;padding:2px 0;min-width:0}
-.task.done input.t{color:var(--faint);text-decoration:line-through}
-.task .x{border:0;background:transparent;color:var(--faint);cursor:pointer;font-size:18px;line-height:1;padding:0 4px;opacity:0}
+.add{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding-bottom:10px}
+.add input{flex:1;border:0;outline:0;background:transparent;font:20px var(--serif);padding:4px 0}
+.add input::placeholder{color:var(--faint)}
+ul.tasks{list-style:none;margin:0;padding:0}
+.task{display:flex;align-items:center;gap:14px;padding:11px 0;border-bottom:1px solid var(--line)}
+.task.drag{opacity:.35}
+.task .grip{width:10px;color:var(--faint);cursor:grab;opacity:0;font-size:13px;letter-spacing:-2px;user-select:none}
+.task:hover .grip{opacity:1}
+.task .t{flex:1;min-width:0;border:0;outline:0;background:transparent;font:18px var(--serif);padding:0}
+.task.done .t{color:var(--faint);text-decoration:line-through;text-decoration-thickness:1px}
+.task .x{background:none;border:0;color:var(--faint);font-size:20px;line-height:1;padding:0 2px;opacity:0}
 .task:hover .x,.task:focus-within .x{opacity:1}
-@media (hover:none){.task .x{opacity:1}}
-.empty{color:var(--mute);text-align:center;padding:26px 0 18px;font-size:14px}
+.task .x:hover{color:var(--bad)}
+@media (hover:none){.task .x,.task .grip{opacity:1}}
+.empty{color:var(--faint);font:18px var(--serif);padding:22px 0}
+
 /* Ask */
-#a{white-space:pre-wrap;min-height:56px;margin-top:12px;font-size:16px;border-top:1px solid var(--line);padding-top:12px}
-#a:empty::before{content:"The answer appears here and on the reader.";color:var(--mute)}
-kbd{font:11.5px ui-monospace,Menlo,monospace;border:1px solid currentColor;border-radius:4px;padding:0 4px;opacity:.7}
-/* Panels */
-details.panel{margin-top:12px;background:var(--card);border:1px solid var(--line);border-radius:14px}
-details.panel>summary{cursor:pointer;list-style:none;padding:12px 14px;font-weight:600;font-size:14px;display:flex;align-items:center;gap:8px}
-details.panel>summary::-webkit-details-marker{display:none}
-details.panel>summary::after{content:"";margin-left:auto;width:7px;height:7px;border-right:1.5px solid var(--mute);border-bottom:1.5px solid var(--mute);transform:rotate(45deg);transition:transform .15s}
-details.panel[open]>summary::after{transform:rotate(-135deg)}
-.pbody{padding:0 14px 14px;display:flex;flex-direction:column;gap:12px}
-.lbl{font-size:12px;color:var(--mute);margin-bottom:5px}
-.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:13px}
+.ask-q{min-height:96px;flex:none;border-bottom:1px solid var(--line);padding-bottom:12px}
+.ask-row{display:flex;align-items:center;gap:22px;flex-wrap:wrap;padding:14px 0}
+.ask-row .grow{flex:1}
+.answer{font:19px/1.6 var(--serif);white-space:pre-wrap;padding-top:6px;flex:1}
+.answer:empty::before{content:"The answer appears here and on the reader.";color:var(--faint)}
+kbd{font:12px var(--mono);color:inherit;opacity:.65;margin-left:6px}
+
+/* Controls */
+.btn{border:1px solid var(--strong);background:transparent;border-radius:6px;padding:7px 14px;font-size:14px}
+.btn:hover{background:var(--hover)}
+.btn.solid{background:var(--ink);border-color:var(--ink);color:var(--bg);font-weight:600}
+.btn.solid:hover{opacity:.88}
+.btn.danger{color:var(--bad);border-color:var(--line)}
+.btn.armed{background:var(--bad);border-color:var(--bad);color:#fff}
+.btn:disabled{opacity:.4;cursor:default}
+.seg{display:inline-flex;border:1px solid var(--strong);border-radius:6px;overflow:hidden}
+.seg button{background:transparent;border:0;border-left:1px solid var(--strong);padding:8px 18px;font-size:16px;color:var(--ink)}
+.seg button:first-child{border-left:0}
+.seg button:hover{background:var(--hover)}
+.seg button.on{background:var(--ink);color:var(--bg)}
+.check{display:flex;align-items:center;gap:14px;font-size:16px;cursor:pointer;user-select:none}
+input[type=checkbox]{appearance:none;-webkit-appearance:none;width:22px;height:22px;margin:0;border:1.5px solid var(--ink);border-radius:3px;flex:none;cursor:pointer;background:transparent center/16px no-repeat}
+input[type=checkbox]:checked{background-color:var(--ink);background-image:var(--check)}
+.task input[type=checkbox]{width:20px;height:20px}
+.ask-row .check{font-size:14.5px;color:var(--mute);gap:10px}
+.ask-row input[type=checkbox]{width:18px;height:18px;background-size:13px;border-color:var(--mute)}
+
+/* Sidebar sections */
+details{border-bottom:1px solid var(--line)}
+summary{list-style:none;display:flex;align-items:center;justify-content:space-between;padding:20px 0;font-size:19px;font-weight:600;cursor:pointer}
+summary::-webkit-details-marker{display:none}
+summary svg{width:16px;height:16px;transition:transform .15s;color:var(--ink)}
+details[open] summary svg{transform:rotate(180deg)}
+.sec{display:flex;flex-direction:column;gap:18px;padding:0 0 24px}
+.lbl{font-size:15px;color:var(--mute);margin-bottom:8px}
+.field input,.field select{width:100%;border:1px solid var(--strong);border-radius:6px;padding:9px 11px;background:transparent;font-size:14.5px}
+.field .lbl{font-size:13.5px;margin-bottom:6px}
+.note{font-size:13px;color:var(--mute);line-height:1.5}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 18px;font-size:14px}
 .kv span:nth-child(odd){color:var(--mute)}
-.field{display:flex;flex-direction:column;gap:4px}
-.field input,.field select{border:1px solid var(--line);border-radius:8px;padding:7px 9px;background:transparent}
+.kv span:nth-child(even){overflow-wrap:anywhere}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+
 /* Off overlay */
-#off{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;text-align:center;padding:24px;z-index:9}
-#off h2{margin:0;font-size:20px}
+#off{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px;z-index:9}
+#off h2{margin:0;font:28px var(--serif)}
 #off p{margin:0;color:var(--mute)}
-@media (max-width:560px){#notes{min-height:50vh}}
 </style></head><body>
 <div class="wrap">
 
 <header>
- <div class="brand"><div class="logo"></div><div><h1>X4 Pro Terminal</h1><div class="sub" id="host">x4pro.local</div></div></div>
- <div class="chip" title="Reader status">
-  <span class="dot" id="dot"></span><span id="st">connecting</span>
-  <span class="bat hidden" id="bat"><i><b id="batFill"></b></i><span id="batPct"></span></span>
+ <svg class="mark" viewBox="0 0 30 22" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="1" width="28" height="20" rx="4"/><path d="M8 8h14M8 12h14M8 16h9" stroke-linecap="round"/></svg>
+ <h1>X4 Pro Terminal</h1>
+ <span class="host" id="host">x4pro.local</span>
+ <div class="status">
+  <span class="conn"><span class="dot" id="dot"></span><span id="st">Connecting</span></span>
+  <span class="sep hidden" id="batSep"></span>
+  <span class="bat hidden" id="bat">
+   <svg viewBox="0 0 26 14" fill="none" stroke="currentColor"><rect x="0.75" y="0.75" width="22" height="12.5" rx="2.5" stroke-width="1.5"/><rect x="23.5" y="4.5" width="2" height="5" rx="1" fill="currentColor" stroke="none"/><rect id="batFill" x="3" y="3" width="0" height="8" rx="1" fill="currentColor" stroke="none"/><path id="batBolt" class="hidden" d="M12.8 2.5L8.6 7.6h3.2l-1.2 3.9 4.4-5.4h-3.3l1.1-3.6z" fill="currentColor" stroke="none"/></svg>
+   <span id="batPct"></span>
+  </span>
  </div>
 </header>
 
-<nav class="tabs">
+<nav>
  <button class="tab on" data-tab="notes">Notes</button>
  <button class="tab" data-tab="tasks">Tasks</button>
  <button class="tab" data-tab="ask">Ask</button>
 </nav>
 
-<section id="v-notes" class="card">
- <textarea id="notes" placeholder="Start typing. It shows up on the reader and is saved there."></textarea>
- <div class="row foot"><span id="notesInfo">Saved on the reader</span><span class="spacer"></span><button class="btn" id="notesClear">Clear</button></div>
-</section>
+<div class="main">
+ <div>
+  <section id="v-notes" class="pane">
+   <textarea id="notes" class="editor" placeholder="Write a note…"></textarea>
+   <div class="foot"><span id="notesWords">0 words</span><span class="vr"></span><span>Saved on reader</span><span class="grow"></span><button class="link" id="notesClear">Clear</button></div>
+  </section>
 
-<section id="v-tasks" class="card hidden">
- <form class="add" id="addForm"><input id="newTask" maxlength="160" placeholder="Add a task and press Enter" autocomplete="off"><button class="btn primary" type="submit">Add</button></form>
- <ul class="tasks" id="tasks"></ul>
- <div class="empty hidden" id="tasksEmpty">No tasks yet. Add one above. It appears on the reader as a checklist.</div>
- <div class="row foot"><span id="tasksInfo"></span><span class="spacer"></span><button class="btn" id="clearDone">Clear completed</button></div>
-</section>
+  <section id="v-tasks" class="pane hidden">
+   <form class="add" id="addForm"><input id="newTask" maxlength="160" placeholder="Add a task…" autocomplete="off"><button class="link" type="submit">Add</button></form>
+   <ul class="tasks" id="tasks"></ul>
+   <div class="empty hidden" id="tasksEmpty">Nothing here yet.</div>
+   <div class="grow" style="flex:1"></div>
+   <div class="foot"><span id="tasksInfo">0 tasks</span><span class="vr"></span><span>Saved on reader</span><span class="grow"></span><button class="link" id="clearDone">Clear completed</button></div>
+  </section>
 
-<section id="v-ask" class="card hidden">
- <textarea id="q" placeholder="Ask anything. The answer goes to the reader."></textarea>
- <div class="row">
-  <label class="tog"><input type="checkbox" id="ctx"> Include notes &amp; tasks</label>
-  <label class="tog"><input type="checkbox" id="web"> Web search</label>
-  <span class="spacer"></span>
-  <button class="btn" id="keep" disabled>Save to notes</button>
-  <button class="btn primary" id="go">Ask <kbd>⌘↵</kbd></button>
+  <section id="v-ask" class="pane hidden">
+   <textarea id="q" class="editor ask-q" placeholder="Ask anything…"></textarea>
+   <div class="ask-row">
+    <label class="check"><input type="checkbox" id="ctx">Include notes &amp; tasks</label>
+    <label class="check"><input type="checkbox" id="web">Web search</label>
+    <span class="grow"></span>
+    <button class="btn" id="keep" disabled>Save to notes</button>
+    <button class="btn solid" id="go">Ask<kbd>⌘↵</kbd></button>
+   </div>
+   <div class="answer" id="a"></div>
+  </section>
  </div>
- <div id="a"></div>
-</section>
 
-<details class="panel" id="pDisplay">
- <summary>Display</summary>
- <div class="pbody">
-  <div><div class="lbl">Font</div><div class="seg" id="font"><button data-v="sans">Sans</button><button data-v="serif">Serif</button><button data-v="mono">Mono</button></div></div>
-  <div><div class="lbl">Size</div><div class="seg" id="size"><button data-v="s">S</button><button data-v="m">M</button><button data-v="l">L</button><button data-v="xl">XL</button><button data-v="huge">Huge</button></div></div>
-  <div class="row">
-   <label class="tog"><input type="checkbox" id="statusBar"> Clock &amp; battery bar</label>
-   <label class="tog"><input type="checkbox" id="center"> Center (sign mode)</label>
-   <label class="tog"><input type="checkbox" id="invert"> Invert</label>
-  </div>
- </div>
-</details>
+ <aside>
+  <details id="pDisplay" open>
+   <summary>Display<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
+   <div class="sec">
+    <div><div class="lbl">Font</div><div class="seg" id="font"><button data-v="sans">Sans</button><button data-v="serif">Serif</button><button data-v="mono">Mono</button></div></div>
+    <div><div class="lbl">Size</div><div class="seg" id="size"><button data-v="s">S</button><button data-v="m">M</button><button data-v="l">L</button><button data-v="xl">XL</button><button data-v="huge">Huge</button></div></div>
+    <label class="check"><input type="checkbox" id="statusBar">Clock &amp; battery bar</label>
+    <label class="check"><input type="checkbox" id="center">Center text</label>
+    <label class="check"><input type="checkbox" id="invert">Invert display</label>
+   </div>
+  </details>
 
-<details class="panel" id="pAsk">
- <summary>Claude settings</summary>
- <div class="pbody">
-  <div class="field"><label class="lbl" for="key">Anthropic API key. It stays in this browser and is only sent to api.anthropic.com</label><input type="password" id="key" placeholder="sk-ant-..." autocomplete="off"></div>
-  <div class="field"><label class="lbl" for="model">Model</label>
-   <select id="model">
-    <option value="claude-haiku-5-5">Claude Haiku 5.5 (fastest)</option>
-    <option value="claude-sonnet-5-5">Claude Sonnet 5.5</option>
-    <option value="claude-opus-5-5">Claude Opus 5.5</option>
-   </select></div>
-  <div class="field"><label class="lbl" for="city">Your city, for local answers like weather (optional)</label><input type="text" id="city" placeholder="Apex, NC"></div>
-  <div class="foot">Web search costs about $0.01 per search on top of normal API usage.</div>
- </div>
-</details>
+  <details id="pAsk">
+   <summary>Claude settings<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
+   <div class="sec">
+    <div class="field"><div class="lbl">API key</div><input type="password" id="key" placeholder="sk-ant-…" autocomplete="off"></div>
+    <div class="field"><div class="lbl">Model</div>
+     <select id="model">
+      <option value="claude-haiku-5-5">Claude Haiku 5.5</option>
+      <option value="claude-sonnet-5-5">Claude Sonnet 5.5</option>
+      <option value="claude-opus-5-5">Claude Opus 5.5</option>
+     </select></div>
+    <div class="field"><div class="lbl">City, for local answers</div><input type="text" id="city" placeholder="Apex, NC"></div>
+    <p class="note">Your key stays in this browser and is only sent to api.anthropic.com. Web search costs about $0.01 per search.</p>
+   </div>
+  </details>
 
-<details class="panel" id="pDevice">
- <summary>Device</summary>
- <div class="pbody">
-  <div class="kv" id="info"><span>Status</span><span>-</span></div>
-  <div class="row">
-   <button class="btn" id="full" title="Clears ghosting">Full refresh</button>
-   <button class="btn" id="infoScreen">Show address on reader</button>
-   <span class="spacer"></span>
-   <button class="btn danger" id="wifi">Reset Wi-Fi</button>
-   <button class="btn danger" id="off2">Turn off</button>
-  </div>
-  <div class="foot">Turning off leaves your tasks or notes on screen. E-ink needs no power to show them. Press the reader's power button to wake it, or hold it for 1.5 s to turn it off.</div>
- </div>
-</details>
-
+  <details id="pDevice">
+   <summary>Device<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
+   <div class="sec">
+    <div class="kv" id="info"><span>Status</span><span>-</span></div>
+    <div class="btns">
+     <button class="btn" id="full">Full refresh</button>
+     <button class="btn" id="infoScreen">Show address</button>
+    </div>
+    <div class="btns">
+     <button class="btn danger" id="off2">Turn off</button>
+     <button class="btn danger" id="wifi">Reset Wi-Fi</button>
+    </div>
+    <p class="note">When it's off, the screen keeps showing your tasks or notes. Press the power button to wake it.</p>
+   </div>
+  </details>
+ </aside>
+</div>
 </div>
 
 <div id="off" class="hidden">
- <div class="logo" style="width:46px;height:34px;border-width:3px"></div>
- <h2>Reader is off</h2>
- <p>Press the power button on the reader to wake it, then reload this page.</p>
+ <h2>The reader is off.</h2>
+ <p>Press its power button to wake it, then reload this page.</p>
  <button class="btn" onclick="location.reload()">Reload</button>
 </div>
 
@@ -187,11 +249,7 @@ const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const ls={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
 const st=$('#st'),dot=$('#dot');
 function status(text,kind){st.textContent=text;dot.className='dot '+(kind||'')}
-async function api(path,opts){
- const r=await fetch(path,opts);
- if(!r.ok)throw new Error(path+' '+r.status);
- return r;
-}
+async function api(path,opts){const r=await fetch(path,opts);if(!r.ok)throw new Error(path+' '+r.status);return r}
 const json=(path,body)=>api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 
 // One request in flight per channel; whatever is newest when it returns goes next.
@@ -199,8 +257,8 @@ function channel(send){
  let inflight=false,pending;
  const pump=async()=>{
   if(pending===undefined)return;
-  const v=pending;pending=undefined;inflight=true;status('syncing','busy');
-  try{await send(v);status('on reader','ok')}catch(e){status('reader unreachable','bad')}
+  const v=pending;pending=undefined;inflight=true;status('Syncing','busy');
+  try{await send(v);status('Connected','ok')}catch(e){status('Offline','bad')}
   inflight=false;if(pending!==undefined)pump();
  };
  return v=>{pending=v;if(!inflight)pump()};
@@ -225,9 +283,9 @@ $$('.tab').forEach(b=>b.onclick=()=>showTab(b.dataset.tab,true));
 
 // ---------- Notes ----------
 const notes=$('#notes');
-notes.addEventListener('input',()=>{ls.set('x4notes',notes.value);pushNotes(notes.value);notesInfo()});
-function notesInfo(){const n=notes.value.trim()?notes.value.trim().split(/\s+/).length:0;$('#notesInfo').textContent=n+' word'+(n===1?'':'s')+' · saved on the reader'}
-$('#notesClear').onclick=()=>{notes.value='';ls.set('x4notes','');pushNotes('');notesInfo();notes.focus()};
+function wordCount(){const n=notes.value.trim()?notes.value.trim().split(/\s+/).length:0;$('#notesWords').textContent=n+(n===1?' word':' words')}
+notes.addEventListener('input',()=>{ls.set('x4notes',notes.value);pushNotes(notes.value);wordCount()});
+$('#notesClear').onclick=()=>{notes.value='';ls.set('x4notes','');pushNotes('');wordCount();notes.focus()};
 
 // ---------- Tasks ----------
 let tasks=[];
@@ -237,7 +295,7 @@ function renderTasks(){
  list.innerHTML='';
  tasks.forEach((t,i)=>{
   const li=document.createElement('li');li.className='task'+(t.d?' done':'');li.draggable=true;
-  li.innerHTML='<span class="grip" title="Drag to reorder">⋮⋮</span><input type="checkbox"><input class="t" maxlength="160"><button class="x" title="Delete">×</button>';
+  li.innerHTML='<span class="grip" title="Drag to reorder">⋮⋮</span><input type="checkbox"><input class="t" maxlength="160"><button class="x" title="Delete" aria-label="Delete">×</button>';
   const cb=li.children[1],tx=li.children[2];
   cb.checked=!!t.d;tx.value=t.t;
   cb.onchange=()=>{t.d=cb.checked;saveTasks()};
@@ -252,7 +310,7 @@ function renderTasks(){
  });
  const left=tasks.filter(t=>!t.d).length;
  $('#tasksEmpty').classList.toggle('hidden',tasks.length>0);
- $('#tasksInfo').textContent=tasks.length?(left?left+' left':'All done')+' · '+tasks.length+' total':'';
+ $('#tasksInfo').textContent=tasks.length?(left?left+' left':'All done')+' of '+tasks.length:'0 tasks';
  $('#clearDone').disabled=!tasks.some(t=>t.d);
 }
 $('#addForm').onsubmit=e=>{
@@ -268,8 +326,10 @@ function paint(s){
  $$('#font button').forEach(b=>b.classList.toggle('on',b.dataset.v===s.font));
  $$('#size button').forEach(b=>b.classList.toggle('on',b.dataset.v===s.size));
  $('#center').checked=!!s.center;$('#invert').checked=!!s.invert;$('#statusBar').checked=s.statusBar!==false;
+ // The writing area previews the reader's font family.
+ [notes,q].forEach(el=>{el.classList.toggle('f-sans',s.font==='sans');el.classList.toggle('f-mono',s.font==='mono')});
 }
-async function setStyle(patch){try{const r=await json('/style',patch);showStatus(await r.json())}catch(e){status('reader unreachable','bad')}}
+async function setStyle(patch){try{const r=await json('/style',patch);showStatus(await r.json())}catch(e){status('Offline','bad')}}
 $$('#font button').forEach(b=>b.onclick=()=>setStyle({font:b.dataset.v}));
 $$('#size button').forEach(b=>b.onclick=()=>setStyle({size:b.dataset.v}));
 ['center','invert','statusBar'].forEach(id=>$('#'+id).onchange=e=>setStyle({[id]:e.target.checked}));
@@ -279,39 +339,43 @@ function confirmBtn(btn,label,action){
  let timer;
  btn.onclick=()=>{
   if(btn.classList.contains('armed')){clearTimeout(timer);btn.classList.remove('armed');btn.textContent=label;action();return}
-  btn.classList.add('armed');btn.textContent='Tap again to confirm';
+  btn.classList.add('armed');btn.textContent='Confirm';
   timer=setTimeout(()=>{btn.classList.remove('armed');btn.textContent=label},3500);
  };
 }
-$('#full').onclick=()=>api('/refresh',{method:'POST'}).catch(()=>status('reader unreachable','bad'));
+$('#full').onclick=()=>api('/refresh',{method:'POST'}).catch(()=>status('Offline','bad'));
 $('#infoScreen').onclick=()=>json('/view',{view:'info'}).catch(()=>{});
 confirmBtn($('#off2'),'Turn off',async()=>{try{await api('/power/off',{method:'POST'})}catch(e){}$('#off').classList.remove('hidden')});
-confirmBtn($('#wifi'),'Reset Wi-Fi',async()=>{try{await api('/reset-wifi')}catch(e){}status('rebooting into Wi-Fi setup','busy')});
+confirmBtn($('#wifi'),'Reset Wi-Fi',async()=>{try{await api('/reset-wifi')}catch(e){}status('Restarting','busy')});
 
+const MODE={notes:'Notes',todo:'Tasks',answer:'Claude answer',terminal:'Terminal',waiting:'Connection info'};
 function esc(v){return String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;')}
 function showStatus(s){
  paint(s);
  $('#host').textContent=s.host||'x4pro.local';
  const b=s.battery||{};
  if(b.known){
-  $('#bat').classList.remove('hidden');$('#batFill').style.width=Math.max(2,Math.round(b.pct*16/100))+'px';
-  $('#batPct').textContent=b.pct+'%'+(b.charging?' ⚡':'');
+  $('#bat').classList.remove('hidden');$('#batSep').classList.remove('hidden');
+  $('#batFill').setAttribute('width',(18*b.pct/100).toFixed(1));
+  $('#batFill').classList.toggle('hidden',!!b.charging);
+  $('#batBolt').classList.toggle('hidden',!b.charging);
+  $('#batPct').textContent=b.pct+'%';
  }
- const sig=s.rssi>-60?'strong':s.rssi>-72?'good':'weak';
+ const sig=s.rssi>-60?'Strong':s.rssi>-72?'Good':'Weak';
  const rows=[
-  ['Address','http://'+s.host+'  ·  '+s.ip],
-  ['Battery',b.known?(b.pct+'%'+(b.charging?', charging':'')):'unknown'],
+  ['Address','http://'+s.host+' · '+s.ip],
+  ['Battery',b.known?(b.pct+'%'+(b.charging?', charging':'')):'Unknown'],
   ['Wi-Fi',sig+' ('+s.rssi+' dBm)'],
   ['Screen',s.controller],
-  ['Clock',s.time&&s.time.valid?('set'+(s.time.rtc?', kept by the RTC while off':'')):'not set yet'],
-  ['Showing',{notes:'Notes',todo:'Tasks',answer:'Claude answer',terminal:'Terminal',waiting:'Connection info'}[s.mode]||s.mode],
-  ['Up for',fmtUptime(s.uptimeS)]];
+  ['Clock',s.time&&s.time.valid?'Set':'Not set'],
+  ['Showing',MODE[s.mode]||s.mode],
+  ['Uptime',fmtUptime(s.uptimeS)]];
  $('#info').innerHTML=rows.map(r=>'<span>'+esc(r[0])+'</span><span>'+esc(r[1])+'</span>').join('');
 }
 function fmtUptime(sec){sec=sec|0;const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60);return h?h+'h '+m+'m':m+'m'}
 async function refreshStatus(){
- try{const r=await api('/status');showStatus(await r.json());if(st.textContent==='reader unreachable'||st.textContent==='connecting')status('connected','ok')}
- catch(e){status('reader unreachable','bad')}
+ try{const r=await api('/status');showStatus(await r.json());if(st.textContent!=='Syncing')status('Connected','ok')}
+ catch(e){status('Offline','bad')}
 }
 function syncTime(){
  const hc=(()=>{try{return new Intl.DateTimeFormat(undefined,{hour:'numeric'}).resolvedOptions().hourCycle}catch(e){return 'h12'}})();
@@ -376,7 +440,7 @@ async function ask(){
     if(!line.startsWith('data:'))continue;
     let ev;try{ev=JSON.parse(line.slice(5))}catch(e){continue}
     if(ev.type==='content_block_start'&&ev.content_block&&ev.content_block.type==='server_tool_use'){
-     answer='';a.textContent='Searching the web...';pushAnswer('Q: '+question+'\n\nSearching the web...');
+     answer='';a.textContent='Searching the web…';pushAnswer('Q: '+question+'\n\nSearching the web...');
     }else if(ev.type==='content_block_delta'&&ev.delta&&ev.delta.type==='text_delta'){
      answer+=ev.delta.text;a.textContent=plain(answer);
      const now=Date.now();if(now-last>250){last=now;show()}
@@ -389,7 +453,7 @@ async function ask(){
 }
 $('#go').onclick=ask;
 q.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();ask()}});
-$('#keep').onclick=()=>{notes.value=(notes.value?notes.value.replace(/\s*$/,'')+'\n\n':'')+'Q: '+question+'\n'+plain(answer)+'\n';ls.set('x4notes',notes.value);notesInfo();showTab('notes',true)};
+$('#keep').onclick=()=>{notes.value=(notes.value?notes.value.replace(/\s*$/,'')+'\n\n':'')+'Q: '+question+'\n'+plain(answer)+'\n';ls.set('x4notes',notes.value);wordCount();showTab('notes',true)};
 
 // ---------- Start ----------
 (async()=>{
@@ -398,7 +462,7 @@ $('#keep').onclick=()=>{notes.value=(notes.value?notes.value.replace(/\s*$/,'')+
  // The reader is the source of truth: load what it has saved.
  try{const t=await (await api('/text')).text();if(t||!notes.value)notes.value=t}catch(e){}
  try{const d=await (await api('/todos')).json();if(Array.isArray(d))tasks=d}catch(e){}
- notesInfo();renderTasks();
+ wordCount();renderTasks();
  showTab(tab,false);
  await syncTime();
  await refreshStatus();
