@@ -80,5 +80,37 @@ int main() {
     clock24 = false; t.tm_hour = 0; assert(formatTime(t) == "12:05 AM"); t.tm_hour = 13; assert(formatTime(t) == "1:05 PM");
     assert(daysFromCivil(1970, 1, 1) == 0 && daysFromCivil(2026, 11, 28) == 20785);
 
+    BatteryMonitor::next.percentage = 80; BatteryMonitor::next.charging = false; readBattery(true);
+
+    // Python output: monospace, not centered, not saved.
+    post(handleStyle, R"({"font":"serif","size":"l","center":true})");
+    post(handleTextPost, ">>> for i in range(3):\n...     print(i * i)\n0\n1\n4", "save", "0");
+    server.args["mono"] = "1"; server.args["save"] = "0"; handleTextPost();
+    assert(mode == ANSWER && answerMono);
+    dump("8-python");
+
+    // Timer: start, tick, pause, finish.
+    fakeMs = 1000000;
+    post(handleTimer, R"({"action":"start","seconds":1500,"label":"Focus"})");
+    assert(mode == TIMER && timer.running && timerRemainingMs() == 1500000);
+    fakeMs += 263000;  // 4:23 elapsed
+    dump("9-timer-running");
+    post(handleTimer, R"({"action":"pause"})"); assert(!timer.running);
+    uint32_t frozen = timerRemainingMs(); fakeMs += 60000; assert(timerRemainingMs() == frozen);
+    dump("10-timer-paused");
+    post(handleTimer, R"({"action":"resume"})"); assert(timer.running);
+    post(handleTimer, R"({"action":"start","seconds":0})"); assert(server.lastCode == 400);
+    fakeMs += 2000000; loop(); assert(timer.finished && mode == TIMER);
+    dump("11-timer-done");
+    post(handleTimer, R"({"action":"cancel"})"); assert(!timer.active && mode == NOTES);
+
+    // Mirror: /screen.bmp is a valid 1-bit BMP of exactly what's drawn.
+    render(); handleScreen();
+    assert(server.contentLength == 62 + 48000 && server.streamed.size() == server.contentLength);
+    assert(server.streamed[0] == 'B' && server.streamed[1] == 'M');
+    // Bottom-up rows: the BMP's last row is the canvas's first row.
+    assert(memcmp(server.streamed.data() + 62 + 479 * 100, canvas.getBuffer(), 100) == 0);
+    FILE* bf = fopen("out/12-screen.bmp", "wb"); fwrite(server.streamed.data(), 1, server.streamed.size(), bf); fclose(bf);
+
     fprintf(stderr, "ALL CHECKS PASSED (refreshes=%d, full=%d)\n", display.refreshes, display.fullRefreshes);
 }

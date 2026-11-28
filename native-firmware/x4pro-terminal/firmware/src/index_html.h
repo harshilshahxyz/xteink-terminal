@@ -7,180 +7,261 @@ const char INDEX_HTML[] = R"HTML(<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#ffffff">
 <title>X4 Pro Terminal</title>
+<script>try{const t=localStorage.getItem('x4theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <style>
+@font-face{font-family:'JetBrains Mono';src:url(/jbm.woff2) format('woff2');font-weight:100 800;font-display:swap}
 :root{
- --bg:#fff;--ink:#141414;--mute:#6e6e6e;--faint:#a3a3a3;--line:#e3e3e3;--strong:#c9c9c9;
- --ok:#2e9e4f;--warn:#c48a1a;--bad:#c2412d;--hover:rgba(0,0,0,.035);
- --sans:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",system-ui,sans-serif;
+ --bg:#fff;--panel:#fff;--ink:#111;--mute:#6b6b6b;--faint:#a0a0a0;--line:#e4e4e4;--strong:#cfcfcf;--paper:#f3f3f1;
+ --ok:#1fa45b;--warn:#c48a1a;--bad:#c2412d;--hover:rgba(0,0,0,.035);
+ --sans:-apple-system,BlinkMacSystemFont,"Inter","Helvetica Neue","Segoe UI",system-ui,sans-serif;
  --serif:"Iowan Old Style","Charter","Georgia","Times New Roman",serif;
- --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+ --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
  --check:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+ color-scheme:light;
 }
-@media (prefers-color-scheme:dark){:root{
- --bg:#121212;--ink:#ececec;--mute:#9a9a9a;--faint:#676767;--line:#2a2a2a;--strong:#3d3d3d;--hover:rgba(255,255,255,.04);
- --check:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23121212' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+:root[data-theme=dark]{
+ --bg:#111;--panel:#151515;--ink:#ececec;--mute:#9a9a9a;--faint:#666;--line:#262626;--strong:#383838;--paper:#e9e9e6;--hover:rgba(255,255,255,.045);
+ --check:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23111' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+ color-scheme:dark;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){
+ --bg:#111;--panel:#151515;--ink:#ececec;--mute:#9a9a9a;--faint:#666;--line:#262626;--strong:#383838;--paper:#e9e9e6;--hover:rgba(255,255,255,.045);
+ --check:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23111' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+ color-scheme:dark;
 }}
 *{box-sizing:border-box}
-html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
 button,input,textarea,select{font:inherit;color:inherit}
 button{cursor:pointer}
 .hidden{display:none!important}
-.wrap{max-width:1120px;margin:0 auto;padding:22px 32px 48px}
+.app{min-height:100%;display:grid;grid-template-rows:auto 1fr}
 
 /* Header */
-header{display:flex;align-items:center;gap:16px;height:44px}
-.mark{width:30px;height:22px;flex:none;color:var(--ink)}
-h1{font-size:19px;font-weight:650;letter-spacing:-.015em;margin:0;white-space:nowrap}
-.host{font:14px var(--mono);color:var(--mute);margin-left:6px}
-.status{margin-left:auto;display:flex;align-items:center;gap:14px;color:var(--mute);font-size:14px;white-space:nowrap}
+header{display:flex;align-items:center;gap:14px;height:64px;padding:0 30px;border-bottom:1px solid var(--line)}
+.mark{width:26px;height:22px;flex:none}
+h1{font-size:20px;font-weight:600;letter-spacing:-.015em;margin:0;white-space:nowrap}
+.host{font:13px var(--mono);color:var(--mute)}
+.vsep{width:1px;height:26px;background:var(--line)}
+.icon-btn{background:none;border:0;padding:6px;border-radius:6px;color:var(--mute);display:flex}
+.icon-btn:hover{background:var(--hover);color:var(--ink)}
+.icon-btn svg{width:18px;height:18px}
+.status{margin-left:auto;display:flex;align-items:center;gap:16px;font-size:16px;white-space:nowrap}
+.conn{display:flex;align-items:center;gap:10px}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--faint)}
 .dot.ok{background:var(--ok)}.dot.busy{background:var(--warn)}.dot.bad{background:var(--bad)}
-.conn{display:flex;align-items:center;gap:8px}
-.sep{width:1px;height:18px;background:var(--strong)}
-.bat{display:flex;align-items:center;gap:8px}
-.bat svg{width:26px;height:14px}
+.bat{display:flex;align-items:center;gap:6px;font-size:15px}
+.bat svg{width:32px;height:16px}
 
-/* Tabs */
-nav{display:flex;gap:34px;border-bottom:1px solid var(--strong);margin-top:22px}
-.tab{background:none;border:0;padding:10px 2px 12px;font-size:17px;color:var(--mute);position:relative}
+/* Body */
+.main{display:grid;grid-template-columns:minmax(0,1fr) 480px;min-height:0}
+.left{display:flex;flex-direction:column;min-width:0}
+nav{display:flex;gap:36px;overflow-x:auto;padding:0 30px;border-bottom:1px solid var(--line)}
+.tab{background:none;border:0;padding:18px 0 16px;font-size:17px;color:var(--mute);position:relative}
 .tab.on{color:var(--ink);font-weight:600}
-.tab.on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:3px;background:var(--ink)}
+.tab:focus-visible{outline:2px solid var(--ink);outline-offset:4px}
+.tab.on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--ink)}
 .tab:hover{color:var(--ink)}
-
-/* Layout */
-.main{display:grid;grid-template-columns:minmax(0,1fr) 360px;align-items:start}
-.pane{padding:22px 32px 0 0;min-height:68vh;display:flex;flex-direction:column}
-aside{border-left:1px solid var(--line);padding:6px 0 0 32px;min-height:68vh}
-@media (max-width:880px){
- .wrap{padding:16px 18px 40px}
- .main{grid-template-columns:1fr}
- .pane{padding-right:0;min-height:56vh}
- aside{border-left:0;border-top:1px solid var(--line);padding:6px 0 0;min-height:0;margin-top:20px}
- .host{display:none}
- h1{font-size:17px}
- #st{display:none}
- .pane{min-height:44vh}
-}
+.pane{flex:1;display:flex;flex-direction:column;padding:28px 30px 26px}
+aside{border-left:1px solid var(--line);background:var(--panel)}
 
 /* Writing surfaces */
-.editor{flex:1;width:100%;border:0;outline:0;resize:none;background:transparent;font:20px/1.6 var(--serif);padding:2px 0;min-height:52vh}
+.editor{flex:1;width:100%;border:0;outline:0;resize:none;background:transparent;font:30px/1.45 var(--serif);padding:0;min-height:50vh}
 .editor::placeholder{color:var(--faint)}
-.editor.f-sans{font-family:var(--sans);font-size:18px}
-.editor.f-mono{font-family:var(--mono);font-size:16px}
-.foot{display:flex;align-items:center;gap:14px;border-top:1px solid var(--line);padding:14px 0 0;margin-top:16px;color:var(--mute);font:15px var(--serif)}
-.foot .vr{width:1px;height:16px;background:var(--strong)}
+.editor.f-sans{font-family:var(--sans);font-size:26px}
+.editor.f-mono{font-family:var(--mono);font-size:22px}
+.foot{display:flex;align-items:center;gap:14px;border-top:1px solid var(--line);padding-top:18px;margin-top:18px;color:var(--mute);font-size:14.5px}
+.foot .vr{width:1px;height:14px;background:var(--strong)}
 .foot .grow{flex:1}
 .link{background:none;border:0;padding:0;color:var(--mute);font:inherit}
 .link:hover{color:var(--ink)}
 .link:disabled{opacity:.4;cursor:default}
 
 /* Tasks */
-.add{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding-bottom:10px}
-.add input{flex:1;border:0;outline:0;background:transparent;font:20px var(--serif);padding:4px 0}
+.add{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding-bottom:14px}
+.add input{flex:1;border:0;outline:0;background:transparent;font:26px var(--serif);padding:0}
 .add input::placeholder{color:var(--faint)}
 ul.tasks{list-style:none;margin:0;padding:0}
-.task{display:flex;align-items:center;gap:14px;padding:11px 0;border-bottom:1px solid var(--line)}
+.task{display:flex;align-items:center;gap:16px;padding:14px 0;border-bottom:1px solid var(--line)}
 .task.drag{opacity:.35}
 .task .grip{width:10px;color:var(--faint);cursor:grab;opacity:0;font-size:13px;letter-spacing:-2px;user-select:none}
 .task:hover .grip{opacity:1}
-.task .t{flex:1;min-width:0;border:0;outline:0;background:transparent;font:18px var(--serif);padding:0}
+.task .t{flex:1;min-width:0;border:0;outline:0;background:transparent;font:20px var(--serif);padding:0}
 .task.done .t{color:var(--faint);text-decoration:line-through;text-decoration-thickness:1px}
-.task .x{background:none;border:0;color:var(--faint);font-size:20px;line-height:1;padding:0 2px;opacity:0}
+.task .x{background:none;border:0;color:var(--faint);font-size:22px;line-height:1;padding:0 2px;opacity:0}
 .task:hover .x,.task:focus-within .x{opacity:1}
 .task .x:hover{color:var(--bad)}
 @media (hover:none){.task .x,.task .grip{opacity:1}}
-.empty{color:var(--faint);font:18px var(--serif);padding:22px 0}
+.empty{color:var(--faint);font:20px var(--serif);padding:24px 0}
 
 /* Ask */
-.ask-q{min-height:96px;flex:none;border-bottom:1px solid var(--line);padding-bottom:12px}
-.ask-row{display:flex;align-items:center;gap:22px;flex-wrap:wrap;padding:14px 0}
+.ask-q{flex:none;min-height:120px;border-bottom:1px solid var(--line);padding-bottom:14px}
+.ask-row{display:flex;align-items:center;gap:22px;flex-wrap:wrap;padding:16px 0}
 .ask-row .grow{flex:1}
-.answer{font:19px/1.6 var(--serif);white-space:pre-wrap;padding-top:6px;flex:1}
+.answer{font:22px/1.55 var(--serif);white-space:pre-wrap;flex:1;padding-top:6px}
 .answer:empty::before{content:"The answer appears here and on the reader.";color:var(--faint)}
-kbd{font:12px var(--mono);color:inherit;opacity:.65;margin-left:6px}
+kbd{font:12px var(--mono);opacity:.6;margin-left:8px}
+
+/* Timer */
+.timer-face{font:600 96px/1 var(--sans);letter-spacing:-.03em;font-variant-numeric:tabular-nums;padding:18px 0 6px}
+.timer-label{font:20px var(--serif);color:var(--mute);min-height:30px}
+.timer-bar{height:6px;background:var(--line);margin:18px 0 6px;max-width:560px}
+.timer-bar b{display:block;height:100%;background:var(--ink);width:0;transition:width .4s linear}
+.timer-sub{color:var(--mute);font-size:14.5px;min-height:22px}
+.presets{display:flex;flex-wrap:wrap;gap:8px;margin-top:26px}
+.presets .btn{min-width:72px}
+.timer-form{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
+.timer-form input{border:1px solid var(--strong);background:transparent;padding:8px 10px;font-size:14px}
+.timer-form #tMin{width:90px}.timer-form #tLabel{width:200px}
+.timer-ctl{display:flex;gap:8px;margin-top:26px}
+
+/* Python */
+.code{flex:none;min-height:190px;font:16px/1.55 var(--mono);border:1px solid var(--line);padding:14px 16px;tab-size:4;outline:0}
+.code:focus{border-color:var(--strong)}
+.out{flex:1;margin:0;padding:14px 0 0;font:15px/1.55 var(--mono);white-space:pre-wrap;color:var(--ink);overflow:auto}
+.out:empty::before{content:"Output appears here and on the reader.";color:var(--faint)}
+.out .err{color:var(--bad)}
 
 /* Controls */
-.btn{border:1px solid var(--strong);background:transparent;border-radius:6px;padding:7px 14px;font-size:14px}
+.btn{border:1px solid var(--strong);background:transparent;padding:8px 14px;font-size:14px}
 .btn:hover{background:var(--hover)}
 .btn.solid{background:var(--ink);border-color:var(--ink);color:var(--bg);font-weight:600}
 .btn.solid:hover{opacity:.88}
-.btn.danger{color:var(--bad);border-color:var(--line)}
+.btn.danger{color:var(--bad)}
 .btn.armed{background:var(--bad);border-color:var(--bad);color:#fff}
 .btn:disabled{opacity:.4;cursor:default}
-.seg{display:inline-flex;border:1px solid var(--strong);border-radius:6px;overflow:hidden}
-.seg button{background:transparent;border:0;border-left:1px solid var(--strong);padding:8px 18px;font-size:16px;color:var(--ink)}
-.seg button:first-child{border-left:0}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;border:1px solid var(--strong)}
+.seg button{background:transparent;border:0;padding:9px 0;font-size:17px;color:var(--ink)}
 .seg button:hover{background:var(--hover)}
 .seg button.on{background:var(--ink);color:var(--bg)}
-.check{display:flex;align-items:center;gap:14px;font-size:16px;cursor:pointer;user-select:none}
-input[type=checkbox]{appearance:none;-webkit-appearance:none;width:22px;height:22px;margin:0;border:1.5px solid var(--ink);border-radius:3px;flex:none;cursor:pointer;background:transparent center/16px no-repeat}
-input[type=checkbox]:checked{background-color:var(--ink);background-image:var(--check)}
-.task input[type=checkbox]{width:20px;height:20px}
-.ask-row .check{font-size:14.5px;color:var(--mute);gap:10px}
-.ask-row input[type=checkbox]{width:18px;height:18px;background-size:13px;border-color:var(--mute)}
+#font button[data-v=sans]{font-family:var(--sans)}
+#font button[data-v=serif]{font-family:var(--serif)}
+#font button[data-v=mono]{font-family:var(--mono);font-size:15px;letter-spacing:.04em}
+.check{display:flex;align-items:center;gap:14px;font-size:16.5px;cursor:pointer;user-select:none}
+input[type=checkbox]{appearance:none;-webkit-appearance:none;width:20px;height:20px;margin:0;border:1.5px solid var(--strong);border-radius:2px;flex:none;cursor:pointer;background:transparent center/15px no-repeat}
+input[type=checkbox]:checked{background-color:var(--ink);border-color:var(--ink);background-image:var(--check)}
+.ask-row .check{font-size:15px;color:var(--mute);gap:10px}
+.ask-row input[type=checkbox]{width:18px;height:18px;background-size:13px}
 
-/* Sidebar sections */
+/* Sidebar */
+.block{padding:26px 25px;border-bottom:1px solid var(--line)}
+.mirror-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.eyebrow{font:12px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+.tag{font:11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mute);border:1px solid var(--strong);padding:3px 7px}
+.screen{position:relative;aspect-ratio:800/480;background:var(--paper);border:1px solid var(--strong);box-shadow:inset 0 0 0 4px var(--paper),inset 0 0 0 5px rgba(0,0,0,.06);overflow:hidden}
+.screen img{position:absolute;inset:0;width:100%;height:100%;display:block;transition:opacity .2s}
+.screen .wait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:12px var(--mono);color:#888}
 details{border-bottom:1px solid var(--line)}
-summary{list-style:none;display:flex;align-items:center;justify-content:space-between;padding:20px 0;font-size:19px;font-weight:600;cursor:pointer}
+summary{list-style:none;display:flex;align-items:center;justify-content:space-between;padding:24px 25px;font-size:19px;font-weight:600;cursor:pointer}
 summary::-webkit-details-marker{display:none}
-summary svg{width:16px;height:16px;transition:transform .15s;color:var(--ink)}
+summary svg{width:16px;height:16px;transition:transform .15s}
 details[open] summary svg{transform:rotate(180deg)}
-.sec{display:flex;flex-direction:column;gap:18px;padding:0 0 24px}
-.lbl{font-size:15px;color:var(--mute);margin-bottom:8px}
-.field input,.field select{width:100%;border:1px solid var(--strong);border-radius:6px;padding:9px 11px;background:transparent;font-size:14.5px}
-.field .lbl{font-size:13.5px;margin-bottom:6px}
-.note{font-size:13px;color:var(--mute);line-height:1.5}
-.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 18px;font-size:14px}
+.sec{display:flex;flex-direction:column;gap:20px;padding:0 25px 28px}
+.lbl{font-size:14.5px;color:var(--mute);margin-bottom:10px}
+.checks{display:flex;flex-direction:column;gap:16px;padding-top:4px}
+.field input,.field select{width:100%;border:1px solid var(--strong);padding:10px 12px;background:transparent;font-size:15px;border-radius:0}
+.field .lbl{margin-bottom:8px}
+.note{font-size:13px;color:var(--mute);line-height:1.5;margin:0}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:7px 20px;font-size:14px}
 .kv span:nth-child(odd){color:var(--mute)}
 .kv span:nth-child(even){overflow-wrap:anywhere}
 .btns{display:flex;flex-wrap:wrap;gap:8px}
 
+@media (max-width:980px){.main{grid-template-columns:minmax(0,1fr) 380px}}
+@media (max-width:760px){
+ header{padding:0 16px;height:56px;gap:10px}
+ h1{font-size:17px}
+ .host,.vsep,#st{display:none}
+ .main{grid-template-columns:1fr}
+ nav{padding:0 16px;gap:28px}
+ .pane{padding:20px 16px;min-height:52vh}
+ .editor{font-size:24px;min-height:40vh}
+ aside{border-left:0;border-top:1px solid var(--line)}
+ .block,summary{padding-left:16px;padding-right:16px}
+ .sec{padding:0 16px 24px}
+}
+
 /* Off overlay */
 #off{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px;z-index:9}
-#off h2{margin:0;font:28px var(--serif)}
+#off h2{margin:0;font:30px var(--serif);font-weight:400}
 #off p{margin:0;color:var(--mute)}
 </style></head><body>
-<div class="wrap">
+<div class="app">
 
 <header>
- <svg class="mark" viewBox="0 0 30 22" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="1" width="28" height="20" rx="4"/><path d="M8 8h14M8 12h14M8 16h9" stroke-linecap="round"/></svg>
+ <svg class="mark" viewBox="0 0 26 22" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="1" width="24" height="20" rx="3.5"/><path d="M7 8h12M7 12h12M7 16h8" stroke-linecap="round"/></svg>
  <h1>X4 Pro Terminal</h1>
  <span class="host" id="host">x4pro.local</span>
+ <span class="vsep"></span>
+ <button class="icon-btn" id="theme" title="Toggle dark mode" aria-label="Toggle dark mode"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M16.5 12.2A7 7 0 0 1 7.8 3.5a7 7 0 1 0 8.7 8.7z" stroke-linejoin="round"/></svg></button>
  <div class="status">
   <span class="conn"><span class="dot" id="dot"></span><span id="st">Connecting</span></span>
-  <span class="sep hidden" id="batSep"></span>
+  <span class="vsep hidden" id="batSep" style="height:20px"></span>
   <span class="bat hidden" id="bat">
-   <svg viewBox="0 0 26 14" fill="none" stroke="currentColor"><rect x="0.75" y="0.75" width="22" height="12.5" rx="2.5" stroke-width="1.5"/><rect x="23.5" y="4.5" width="2" height="5" rx="1" fill="currentColor" stroke="none"/><rect id="batFill" x="3" y="3" width="0" height="8" rx="1" fill="currentColor" stroke="none"/><path id="batBolt" class="hidden" d="M12.8 2.5L8.6 7.6h3.2l-1.2 3.9 4.4-5.4h-3.3l1.1-3.6z" fill="currentColor" stroke="none"/></svg>
+   <svg viewBox="0 0 32 16" fill="none" stroke="currentColor"><rect x="0.75" y="0.75" width="27.5" height="14.5" rx="2" stroke-width="1.5"/><rect x="29" y="5" width="2.5" height="6" rx="1" fill="currentColor" stroke="none"/><rect id="batFill" x="3" y="3" width="0" height="10" rx="0.5" fill="currentColor" stroke="none"/><path id="batBolt" class="hidden" d="M15.6 2.6L10.4 8.6h4l-1.4 4.8 5.6-6.4h-4.1l1.1-4.4z" fill="currentColor" stroke="none"/></svg>
    <span id="batPct"></span>
   </span>
  </div>
 </header>
 
-<nav>
- <button class="tab on" data-tab="notes">Notes</button>
- <button class="tab" data-tab="tasks">Tasks</button>
- <button class="tab" data-tab="ask">Ask</button>
-</nav>
-
 <div class="main">
- <div>
+ <div class="left">
+  <nav>
+   <button class="tab on" data-tab="notes">Notes</button>
+   <button class="tab" data-tab="tasks">Tasks</button>
+   <button class="tab" data-tab="timer">Timer</button>
+   <button class="tab" data-tab="python">Python</button>
+   <button class="tab" data-tab="ask">Ask</button>
+  </nav>
+
   <section id="v-notes" class="pane">
-   <textarea id="notes" class="editor" placeholder="Write a note…"></textarea>
+   <textarea id="notes" class="editor" placeholder="Write a note..."></textarea>
    <div class="foot"><span id="notesWords">0 words</span><span class="vr"></span><span>Saved on reader</span><span class="grow"></span><button class="link" id="notesClear">Clear</button></div>
   </section>
 
   <section id="v-tasks" class="pane hidden">
-   <form class="add" id="addForm"><input id="newTask" maxlength="160" placeholder="Add a task…" autocomplete="off"><button class="link" type="submit">Add</button></form>
+   <form class="add" id="addForm"><input id="newTask" maxlength="160" placeholder="Add a task..." autocomplete="off"><button class="link" type="submit">Add</button></form>
    <ul class="tasks" id="tasks"></ul>
    <div class="empty hidden" id="tasksEmpty">Nothing here yet.</div>
-   <div class="grow" style="flex:1"></div>
+   <div style="flex:1"></div>
    <div class="foot"><span id="tasksInfo">0 tasks</span><span class="vr"></span><span>Saved on reader</span><span class="grow"></span><button class="link" id="clearDone">Clear completed</button></div>
   </section>
 
+  <section id="v-timer" class="pane hidden">
+   <div class="timer-label" id="tShowLabel">No timer running</div>
+   <div class="timer-face" id="tFace">0:00</div>
+   <div class="timer-bar"><b id="tBar"></b></div>
+   <div class="timer-sub" id="tSub">Pick a length. It counts down on the reader, even if you close this page.</div>
+   <div class="timer-ctl hidden" id="tCtl">
+    <button class="btn solid" id="tPause">Pause</button>
+    <button class="btn" id="tAdd">+1 min</button>
+    <button class="btn danger" id="tCancel">Cancel</button>
+   </div>
+   <div id="tStart">
+    <div class="presets"><button class="btn" data-m="5">5 min</button><button class="btn" data-m="15">15 min</button><button class="btn" data-m="25">25 min</button><button class="btn" data-m="50">50 min</button></div>
+    <form class="timer-form" id="tForm">
+     <input id="tMin" type="number" min="1" max="1440" step="1" placeholder="Minutes" required>
+     <input id="tLabel" maxlength="40" placeholder="Label (optional)">
+     <button class="btn solid" type="submit">Start</button>
+    </form>
+   </div>
+   <div style="flex:1"></div>
+   <div class="foot"><span>On the reader: Right pauses, hold Left to cancel</span></div>
+  </section>
+
+  <section id="v-python" class="pane hidden">
+   <textarea id="code" class="code" spellcheck="false" placeholder="print('hello from the e-ink screen')"></textarea>
+   <div class="ask-row">
+    <span class="note" id="pyStatus">Python runs in this browser. The first run downloads it (about 10 MB, needs internet).</span>
+    <span class="grow"></span>
+    <button class="btn" id="pyClear">Clear</button>
+    <button class="btn solid" id="pyRun">Run<kbd>⌘↵</kbd></button>
+   </div>
+   <pre class="out" id="pyOut"></pre>
+  </section>
+
   <section id="v-ask" class="pane hidden">
-   <textarea id="q" class="editor ask-q" placeholder="Ask anything…"></textarea>
+   <textarea id="q" class="editor ask-q" placeholder="Ask anything..."></textarea>
    <div class="ask-row">
     <label class="check"><input type="checkbox" id="ctx">Include notes &amp; tasks</label>
     <label class="check"><input type="checkbox" id="web">Web search</label>
@@ -193,21 +274,28 @@ details[open] summary svg{transform:rotate(180deg)}
  </div>
 
  <aside>
+  <div class="block">
+   <div class="mirror-head"><span class="eyebrow">Reader mirror (800×480)</span><span class="tag" id="mirrorMode">-</span></div>
+   <div class="screen"><span class="wait" id="mirrorWait">Loading…</span><img id="mirror" alt="What the reader is showing right now"></div>
+  </div>
+
   <details id="pDisplay" open>
    <summary>Display<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
    <div class="sec">
     <div><div class="lbl">Font</div><div class="seg" id="font"><button data-v="sans">Sans</button><button data-v="serif">Serif</button><button data-v="mono">Mono</button></div></div>
     <div><div class="lbl">Size</div><div class="seg" id="size"><button data-v="s">S</button><button data-v="m">M</button><button data-v="l">L</button><button data-v="xl">XL</button><button data-v="huge">Huge</button></div></div>
-    <label class="check"><input type="checkbox" id="statusBar">Clock &amp; battery bar</label>
-    <label class="check"><input type="checkbox" id="center">Center text</label>
-    <label class="check"><input type="checkbox" id="invert">Invert display</label>
+    <div class="checks">
+     <label class="check"><input type="checkbox" id="statusBar">Clock &amp; battery bar</label>
+     <label class="check"><input type="checkbox" id="center">Center text</label>
+     <label class="check"><input type="checkbox" id="invert">Invert display</label>
+    </div>
    </div>
   </details>
 
   <details id="pAsk">
    <summary>Claude settings<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
    <div class="sec">
-    <div class="field"><div class="lbl">API key</div><input type="password" id="key" placeholder="sk-ant-…" autocomplete="off"></div>
+    <div class="field"><div class="lbl">API key</div><input type="password" id="key" placeholder="sk-ant-..." autocomplete="off"></div>
     <div class="field"><div class="lbl">Model</div>
      <select id="model">
       <option value="claude-haiku-5-5">Claude Haiku 5.5</option>
@@ -252,13 +340,30 @@ function status(text,kind){st.textContent=text;dot.className='dot '+(kind||'')}
 async function api(path,opts){const r=await fetch(path,opts);if(!r.ok)throw new Error(path+' '+r.status);return r}
 const json=(path,body)=>api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 
+// ---------- Theme ----------
+$('#theme').onclick=()=>{
+ const root=document.documentElement;
+ const dark=root.dataset.theme?root.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;
+ root.dataset.theme=dark?'light':'dark';ls.set('x4theme',root.dataset.theme);
+};
+
+// ---------- Reader mirror: the exact frame the reader drew ----------
+const mirror=$('#mirror');let mirrorTimers=[];
+function loadMirror(){
+ const img=new Image();
+ img.onload=()=>{mirror.src=img.src;$('#mirrorWait').classList.add('hidden')};
+ img.src='/screen.bmp?t='+Date.now();
+}
+// E-ink takes a moment: look once soon, and again after a refresh would finish.
+function refreshMirror(){mirrorTimers.forEach(clearTimeout);mirrorTimers=[setTimeout(loadMirror,450),setTimeout(loadMirror,2000)]}
+
 // One request in flight per channel; whatever is newest when it returns goes next.
 function channel(send){
  let inflight=false,pending;
  const pump=async()=>{
   if(pending===undefined)return;
   const v=pending;pending=undefined;inflight=true;status('Syncing','busy');
-  try{await send(v);status('Connected','ok')}catch(e){status('Offline','bad')}
+  try{await send(v);status('Connected','ok');refreshMirror()}catch(e){status('Offline','bad')}
   inflight=false;if(pending!==undefined)pump();
  };
  return v=>{pending=v;if(!inflight)pump()};
@@ -273,11 +378,12 @@ let tab=ls.get('x4tab')||'notes';
 function showTab(name,tell){
  tab=name;ls.set('x4tab',name);
  $$('.tab').forEach(b=>b.classList.toggle('on',b.dataset.tab===name));
- ['notes','tasks','ask'].forEach(n=>$('#v-'+n).classList.toggle('hidden',n!==name));
+ ['notes','tasks','timer','python','ask'].forEach(n=>$('#v-'+n).classList.toggle('hidden',n!==name));
  if(!tell)return;
  if(name==='notes'){pushNotes(notes.value);notes.focus()}
  if(name==='tasks'){pushTasks(tasks);$('#newTask').focus()}
  if(name==='ask'){q.focus();if(!key.value)$('#pAsk').open=true}
+ if(name==='python'){code.focus();if(pyLast)pushPy(pyLast)}
 }
 $$('.tab').forEach(b=>b.onclick=()=>showTab(b.dataset.tab,true));
 
@@ -329,7 +435,7 @@ function paint(s){
  // The writing area previews the reader's font family.
  [notes,q].forEach(el=>{el.classList.toggle('f-sans',s.font==='sans');el.classList.toggle('f-mono',s.font==='mono')});
 }
-async function setStyle(patch){try{const r=await json('/style',patch);showStatus(await r.json())}catch(e){status('Offline','bad')}}
+async function setStyle(patch){try{const r=await json('/style',patch);showStatus(await r.json());refreshMirror()}catch(e){status('Offline','bad')}}
 $$('#font button').forEach(b=>b.onclick=()=>setStyle({font:b.dataset.v}));
 $$('#size button').forEach(b=>b.onclick=()=>setStyle({size:b.dataset.v}));
 ['center','invert','statusBar'].forEach(id=>$('#'+id).onchange=e=>setStyle({[id]:e.target.checked}));
@@ -343,20 +449,22 @@ function confirmBtn(btn,label,action){
   timer=setTimeout(()=>{btn.classList.remove('armed');btn.textContent=label},3500);
  };
 }
-$('#full').onclick=()=>api('/refresh',{method:'POST'}).catch(()=>status('Offline','bad'));
-$('#infoScreen').onclick=()=>json('/view',{view:'info'}).catch(()=>{});
+$('#full').onclick=()=>api('/refresh',{method:'POST'}).then(refreshMirror).catch(()=>status('Offline','bad'));
+$('#infoScreen').onclick=()=>json('/view',{view:'info'}).then(refreshMirror).catch(()=>{});
 confirmBtn($('#off2'),'Turn off',async()=>{try{await api('/power/off',{method:'POST'})}catch(e){}$('#off').classList.remove('hidden')});
 confirmBtn($('#wifi'),'Reset Wi-Fi',async()=>{try{await api('/reset-wifi')}catch(e){}status('Restarting','busy')});
 
-const MODE={notes:'Notes',todo:'Tasks',answer:'Claude answer',terminal:'Terminal',waiting:'Connection info'};
+const MODE={notes:'Notes',todo:'Tasks',answer:'Answer',terminal:'Terminal',waiting:'Info',timer:'Timer'};
 function esc(v){return String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;')}
 function showStatus(s){
  paint(s);
  $('#host').textContent=s.host||'x4pro.local';
+ $('#mirrorMode').textContent=MODE[s.mode]||s.mode||'-';
+ setTimerState(s.timer);
  const b=s.battery||{};
  if(b.known){
   $('#bat').classList.remove('hidden');$('#batSep').classList.remove('hidden');
-  $('#batFill').setAttribute('width',(18*b.pct/100).toFixed(1));
+  $('#batFill').setAttribute('width',(23*b.pct/100).toFixed(1));
   $('#batFill').classList.toggle('hidden',!!b.charging);
   $('#batBolt').classList.toggle('hidden',!b.charging);
   $('#batPct').textContent=b.pct+'%';
@@ -368,7 +476,6 @@ function showStatus(s){
   ['Wi-Fi',sig+' ('+s.rssi+' dBm)'],
   ['Screen',s.controller],
   ['Clock',s.time&&s.time.valid?'Set':'Not set'],
-  ['Showing',MODE[s.mode]||s.mode],
   ['Uptime',fmtUptime(s.uptimeS)]];
  $('#info').innerHTML=rows.map(r=>'<span>'+esc(r[0])+'</span><span>'+esc(r[1])+'</span>').join('');
 }
@@ -455,6 +562,76 @@ $('#go').onclick=ask;
 q.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();ask()}});
 $('#keep').onclick=()=>{notes.value=(notes.value?notes.value.replace(/\s*$/,'')+'\n\n':'')+'Q: '+question+'\n'+plain(answer)+'\n';ls.set('x4notes',notes.value);wordCount();showTab('notes',true)};
 
+// ---------- Timer (runs on the reader) ----------
+let tState=null,tAt=0;
+const fmt=ms=>{let s=Math.ceil(ms/1000);const h=Math.floor(s/3600);s%=3600;const m=Math.floor(s/60),x=s%60;return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(x).padStart(2,'0')};
+function timerLeft(){if(!tState||!tState.active)return 0;return tState.running?Math.max(0,tState.remainingMs-(Date.now()-tAt)):tState.remainingMs}
+function paintTimer(){
+ const t=tState,active=t&&t.active;
+ $('#tCtl').classList.toggle('hidden',!active||t.finished);
+ $('#tStart').classList.toggle('hidden',!!active&&!t.finished);
+ if(!active){$('#tFace').textContent='0:00';$('#tBar').style.width='0';$('#tShowLabel').textContent='No timer running';$('#tSub').textContent='Pick a length. It counts down on the reader, even if you close this page.';return}
+ const left=timerLeft();
+ $('#tShowLabel').textContent=t.label||'Timer';
+ $('#tFace').textContent=t.finished?"Time's up":fmt(left);
+ $('#tBar').style.width=(t.totalMs?100*(t.totalMs-left)/t.totalMs:0)+'%';
+ $('#tPause').textContent=t.running?'Pause':'Resume';
+ $('#tSub').textContent=t.finished?'Done. Start another or press Right on the reader.':t.running?'Ends at '+new Date(Date.now()+left).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'Paused';
+}
+function setTimerState(t){tState=t||null;tAt=Date.now();paintTimer()}
+async function timerCmd(body){try{const r=await json('/timer',body);showStatus(await r.json());refreshMirror()}catch(e){status('Offline','bad')}}
+$$('.presets .btn').forEach(b=>b.onclick=()=>timerCmd({action:'start',seconds:b.dataset.m*60,label:$('#tLabel').value.trim()}));
+$('#tForm').onsubmit=e=>{e.preventDefault();const m=parseFloat($('#tMin').value);if(m>0)timerCmd({action:'start',seconds:Math.round(m*60),label:$('#tLabel').value.trim()})};
+$('#tPause').onclick=()=>timerCmd({action:tState&&tState.running?'pause':'resume'});
+$('#tAdd').onclick=()=>timerCmd({action:'add',seconds:60});
+$('#tCancel').onclick=()=>timerCmd({action:'cancel'});
+setInterval(()=>{if(tState&&tState.active&&tState.running)paintTimer();if(tState&&tState.running&&timerLeft()===0)setTimeout(refreshStatus,800)},250);
+
+// ---------- Python (Pyodide in this browser; output mirrored to the reader) ----------
+const code=$('#code'),pyOut=$('#pyOut');let py=null,pyLoading=null,pyLast='';
+code.value=ls.get('x4code')||"# Runs in your browser, shows on the reader\nfor i in range(1, 6):\n    print(i, '*' * i)";
+code.addEventListener('input',()=>ls.set('x4code',code.value));
+code.addEventListener('keydown',e=>{
+ if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();runPy();return}
+ if(e.key==='Tab'){e.preventDefault();const a=code.selectionStart,b=code.selectionEnd;code.value=code.value.slice(0,a)+'    '+code.value.slice(b);code.selectionStart=code.selectionEnd=a+4}
+});
+const pushPy=channel(t=>api('/text?save=0&mono=1',{method:'POST',headers:{'Content-Type':'text/plain'},body:t.slice(-TAIL)}));
+function loadPy(){
+ if(pyLoading)return pyLoading;
+ $('#pyStatus').textContent='Loading Python...';
+ pyLoading=new Promise((res,rej)=>{
+  const sc=document.createElement('script');
+  sc.src='https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js';
+  sc.onload=async()=>{try{py=await loadPyodide({indexURL:'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/'});$('#pyStatus').textContent='Python '+py.version+' ready';res(py)}catch(e){rej(e)}};
+  sc.onerror=()=>rej(new Error('Could not download Python. This tab needs internet.'));
+  document.head.appendChild(sc);
+ }).catch(e=>{pyLoading=null;$('#pyStatus').textContent=e.message;throw e});
+ return pyLoading;
+}
+async function runPy(){
+ const src=code.value;if(!src.trim())return;
+ $('#pyRun').disabled=true;pyOut.textContent='';
+ const echo=src.replace(/\s+$/,'').split('\n').map((l,i)=>(i?'... ':'>>> ')+l).join('\n');
+ let out='';
+ try{
+  await loadPy();
+  py.setStdout({batched:s=>{out+=s+'\n'}});py.setStderr({batched:s=>{out+=s+'\n'}});
+  const t0=performance.now();
+  const r=await py.runPythonAsync(src);
+  if(r!==undefined&&r!==null){out+=(r&&r.toString?r.toString():String(r))+'\n';if(r.destroy)r.destroy()}
+  pyOut.textContent=out||'(no output)';
+  $('#pyStatus').textContent='Ran in '+Math.round(performance.now()-t0)+' ms';
+ }catch(e){
+  const msg=String(e.message||e).trim().split('\n').slice(-3).join('\n');
+  out+=msg+'\n';pyOut.innerHTML='';pyOut.append(out.slice(0,-msg.length-1));const sp=document.createElement('span');sp.className='err';sp.textContent=msg;pyOut.append(sp);
+ }
+ pyLast=echo+'\n'+(out||'(no output)\n');
+ pushPy(pyLast);
+ $('#pyRun').disabled=false;
+}
+$('#pyRun').onclick=runPy;
+$('#pyClear').onclick=()=>{pyOut.textContent='';pyLast='';code.focus()};
+
 // ---------- Start ----------
 (async()=>{
  notes.value=ls.get('x4notes')||'';
@@ -466,6 +643,7 @@ $('#keep').onclick=()=>{notes.value=(notes.value?notes.value.replace(/\s*$/,'')+
  showTab(tab,false);
  await syncTime();
  await refreshStatus();
- setInterval(refreshStatus,30000);
+ loadMirror();
+ setInterval(()=>{refreshStatus();loadMirror()},30000);
 })();
 </script></body></html>)HTML";

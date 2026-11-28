@@ -34,10 +34,13 @@
 #include <Fonts/FreeSerif12pt7b.h>
 #include <Fonts/FreeSerif18pt7b.h>
 #include <Fonts/FreeSerif24pt7b.h>
-#include <Fonts/FreeMono9pt7b.h>
-#include <Fonts/FreeMono12pt7b.h>
-#include <Fonts/FreeMono18pt7b.h>
-#include <Fonts/FreeMono24pt7b.h>
+#include "fonts/JetBrainsMono9pt7b.h"
+#include "fonts/JetBrainsMono12pt7b.h"
+#include "fonts/JetBrainsMono18pt7b.h"
+#include "fonts/JetBrainsMono24pt7b.h"
+#include "fonts/JetBrainsMonoDigits72pt.h"  // 0-9 and ":" only, for the timer
+#include "fonts/jbm_woff2.h"
+#include <Fonts/FreeSansBold24pt7b.h>
 #include <time.h>
 #include <sys/time.h>
 #include <esp_sntp.h>
@@ -101,7 +104,7 @@ const uint8_t SIZE_COUNT = 5;
 const GFXfont* const FONTS[3][4] = {
     {&FreeSans9pt7b, &FreeSans12pt7b, &FreeSans18pt7b, &FreeSans24pt7b},
     {&FreeSerif9pt7b, &FreeSerif12pt7b, &FreeSerif18pt7b, &FreeSerif24pt7b},
-    {&FreeMono9pt7b, &FreeMono12pt7b, &FreeMono18pt7b, &FreeMono24pt7b},
+    {&JetBrainsMono9pt7b, &JetBrainsMono12pt7b, &JetBrainsMono18pt7b, &JetBrainsMono24pt7b},
 };
 
 struct Style {
@@ -128,12 +131,26 @@ Preferences prefs;
 Rtc rtc;
 BatteryMonitor* battery = nullptr;
 
-enum Mode : uint8_t { WAITING, NOTES, TODO, ANSWER, TERMINAL };
-const char* const MODE_NAMES[] = {"waiting", "notes", "todo", "answer", "terminal"};
+enum Mode : uint8_t { WAITING, NOTES, TODO, ANSWER, TERMINAL, TIMER };
+const char* const MODE_NAMES[] = {"waiting", "notes", "todo", "answer", "terminal", "timer"};
 Mode mode = WAITING;
 
 String notes;   // persisted
-String answer;  // transient text (Ask Claude); not persisted
+String answer;  // transient text (Ask Claude, Python output); not persisted
+bool answerMono = false;  // render the transient text in monospace (Python)
+
+// Countdown timer. Runs on the reader, so it keeps going without a browser.
+struct Timer {
+    bool active = false;
+    bool running = false;
+    bool finished = false;
+    uint32_t totalMs = 0;
+    uint32_t endMs = 0;        // millis() when it hits zero (while running)
+    uint32_t remainingMs = 0;  // frozen value (while paused)
+    String label;
+} timer;
+Mode modeBeforeTimer = NOTES;
+int lastTimerSecond = -1;
 
 struct Todo {
     String text;
@@ -562,10 +579,14 @@ void drawWaiting() {
 void drawText(const String& body) {
     canvas.setTextColor(ink());
     canvas.setTextWrap(false);
-    setFontBoth(styleFont(), styleScale());
+    // Python output always uses monospace, at most size L so code lines fit.
+    const bool mono = mode == ANSWER && answerMono;
+    const GFXfont* f = mono ? FONTS[MONO][min<int>(style.size, 2)] : styleFont();
+    const uint8_t scale = mono ? 1 : styleScale();
+    setFontBoth(f, scale);
 
     const int16_t top0 = contentTop();
-    const int16_t lineH = styleFont()->yAdvance * styleScale();
+    const int16_t lineH = f->yAdvance * scale;
     const int16_t ascent = lineH * 3 / 4;
     const uint8_t MAX_LINES = 24;
     const uint8_t maxLines = (uint8_t)max<int>(1, min<int>((H - top0 - MARGIN_Y) / lineH, MAX_LINES));
@@ -573,13 +594,14 @@ void drawText(const String& body) {
     uint8_t n = wrapText(body, W - 2 * MARGIN_X, lines, maxLines);
 
     // Centered style also centers the block vertically: good for signs.
+    const bool center = style.center && !mono;
     int16_t top = top0;
-    if (style.center) top = max<int>(top0, top0 + (H - top0 - MARGIN_Y - n * lineH) / 2);
+    if (center) top = max<int>(top0, top0 + (H - top0 - MARGIN_Y - n * lineH) / 2);
 
     int16_t caretX = MARGIN_X, caretY = top;
     for (uint8_t i = 0; i < n; i++) {
         int16_t wpx = textWidth(lines[i]);
-        int16_t x = style.center ? (W - wpx) / 2 : MARGIN_X;
+        int16_t x = center ? (W - wpx) / 2 : MARGIN_X;
         canvas.setCursor(x, top + i * lineH + ascent);
         canvas.print(lines[i]);
         caretX = x + wpx + 3;
@@ -669,6 +691,70 @@ void drawTodos() {
     }
 }
 
+uint32_t timerRemainingMs() {
+    if (!timer.active) return 0;
+    if (!timer.running) return timer.remainingMs;
+    long left = (long)(timer.endMs - millis());
+    return left > 0 ? (uint32_t)left : 0;
+}
+
+String formatDuration(uint32_t ms) {
+    uint32_t s = (ms + 999) / 1000;  // round up so it shows 0:00 only at the end
+    char buf[16];
+    if (s >= 3600) snprintf(buf, sizeof(buf), "%u:%02u:%02u", (unsigned)(s / 3600), (unsigned)(s / 60 % 60), (unsigned)(s % 60));
+    else snprintf(buf, sizeof(buf), "%u:%02u", (unsigned)(s / 60), (unsigned)(s % 60));
+    return String(buf);
+}
+
+void drawTimer() {
+    canvas.setTextColor(ink());
+    const int16_t top = contentTop();
+    const uint32_t left = timerRemainingMs();
+
+    // Label
+    setFontBoth(&FreeSans12pt7b, 1);
+    String label = timer.label.length() ? timer.label : String("Timer");
+    drawCentered(label, top + 34);
+
+    if (timer.finished) {
+        setFontBoth(&FreeSansBold24pt7b, 2);
+        drawCentered("Time's up", top + 190);
+        setFontBoth(&FreeSans12pt7b, 1);
+        drawCentered(formatDuration(timer.totalMs) + " done  -  press Right to dismiss", top + 260);
+        return;
+    }
+
+    // Big digits: JetBrains Mono Bold at 72 pt, drawn at native size so edges stay crisp.
+    setFontBoth(&JetBrainsMonoDigits72pt, 1);
+    String digits = formatDuration(left);
+    drawCentered(digits, top + 210);
+
+    // Progress bar
+    const int16_t barW = 520, barH = 14;
+    const int16_t bx = (W - barW) / 2, by = top + 262;
+    canvas.drawRect(bx, by, barW, barH, ink());
+    if (timer.totalMs > 0) {
+        int32_t done = (int32_t)((uint64_t)(timer.totalMs - min(left, timer.totalMs)) * (barW - 4) / timer.totalMs);
+        canvas.fillRect(bx + 2, by + 2, done, barH - 4, ink());
+    }
+
+    // State line
+    setFontBoth(&FreeSans12pt7b, 1);
+    String line;
+    struct tm lt;
+    if (!timer.running) {
+        line = "Paused  -  press Right to resume";
+    } else if (localNow(lt)) {
+        time_t endT = time(nullptr) + (time_t)(left / 1000) + (time_t)tzOffsetMin * 60;
+        struct tm et;
+        gmtime_r(&endT, &et);
+        line = "Ends at " + formatTime(et);
+    } else {
+        line = "Running";
+    }
+    drawCentered(line, by + 54);
+}
+
 void drawTerminal() {
     canvas.setTextColor(ink());
     canvas.setTextWrap(false);
@@ -691,6 +777,7 @@ void render() {
         case WAITING: drawWaiting(); break;
         case NOTES: drawText(notes); break;
         case ANSWER: drawText(answer); break;
+        case TIMER: drawTimer(); break;
         case TODO: drawTodos(); break;
         case TERMINAL: drawTerminal(); break;
     }
@@ -712,7 +799,9 @@ bool pushCanvas(bool full, bool async) {
 void updateDisplay() {
     if (!displayReady || !dirty) return;
     if (display.refreshBusy()) return;
-    bool full = fullRefreshNeeded || fastCount >= FULL_REFRESH_EVERY;
+    // The timer redraws every second; clear ghosting every few minutes, not every 40 s.
+    const uint16_t fullEvery = mode == TIMER ? 240 : FULL_REFRESH_EVERY;
+    bool full = fullRefreshNeeded || fastCount >= fullEvery;
     render();
     if (!pushCanvas(full, true)) return;
     fastCount = full ? 0 : fastCount + 1;
@@ -748,7 +837,8 @@ void showMessage(const char* line1, const char* line2 = nullptr, const char* lin
     // image with no power, so the to-do list stays readable while it sleeps.
     if (displayReady) {
         display.waitRefreshComplete();
-        if (mode == ANSWER || mode == TERMINAL || mode == WAITING) mode = todoCount ? TODO : NOTES;
+        if (mode == ANSWER || mode == TERMINAL || mode == WAITING || mode == TIMER) mode = todoCount ? TODO : NOTES;
+        timer = Timer();  // a sleeping reader can't count down
         sleepingRender = true;
         sleepNote = note;
         render();
@@ -798,9 +888,10 @@ void setNotes(const String& t) {
     lastFrameAt = millis();
 }
 
-void setAnswer(const String& t) {
+void setAnswer(const String& t, bool mono = false) {
     String clean = cleanText(t);
-    if (mode == ANSWER && clean == answer) return;
+    if (mode == ANSWER && clean == answer && mono == answerMono) return;
+    answerMono = mono;
     if (mode != ANSWER) fullRefreshNeeded = true;
     answer = clean;
     mode = ANSWER;
@@ -895,6 +986,62 @@ void handleRoot() { server.send(200, "text/html", INDEX_HTML); }
 
 void handleFavicon() { server.send(204, "text/plain", ""); }
 
+void handleFont() {
+    server.sendHeader("Cache-Control", "public, max-age=31536000, immutable");
+    server.setContentLength(JBM_WOFF2_LEN);
+    server.send(200, "font/woff2", "");
+    for (size_t off = 0; off < JBM_WOFF2_LEN; off += 4096) {
+        server.sendContent((const char*)JBM_WOFF2 + off, min<size_t>(4096, JBM_WOFF2_LEN - off));
+    }
+}
+
+// GET /screen.bmp - the exact frame last drawn, as a 1-bit BMP (48 KB), so the
+// page can show a pixel-true preview of the e-ink screen.
+void handleScreen() {
+    const uint8_t* buf = canvas.getBuffer();
+    if (!buf) {
+        server.send(503, "text/plain", "No framebuffer\n");
+        return;
+    }
+    const uint32_t rowBytes = W / 8;  // 100, already a multiple of 4
+    const uint32_t imageSize = rowBytes * H;
+    const uint32_t offset = 14 + 40 + 8;
+    const uint32_t fileSize = offset + imageSize;
+    uint8_t hdr[offset] = {0};
+    auto le16 = [&](int at, uint16_t v) { hdr[at] = v & 0xFF; hdr[at + 1] = v >> 8; };
+    auto le32 = [&](int at, uint32_t v) { for (int i = 0; i < 4; i++) hdr[at + i] = (v >> (8 * i)) & 0xFF; };
+    hdr[0] = 'B'; hdr[1] = 'M';
+    le32(2, fileSize);
+    le32(10, offset);
+    le32(14, 40);          // BITMAPINFOHEADER
+    le32(18, W);
+    le32(22, H);           // positive height = bottom-up rows
+    le16(26, 1);           // planes
+    le16(28, 1);           // 1 bit per pixel
+    le32(34, imageSize);
+    le32(38, 2835);        // ~72 dpi
+    le32(42, 2835);
+    le32(46, 2);           // palette entries
+    // Palette: index 0 = black, index 1 = white (matches the canvas: 1 = white).
+    hdr[58] = hdr[59] = hdr[60] = 0xFF;
+
+    server.sendHeader("Cache-Control", "no-store");
+    server.setContentLength(fileSize);
+    server.send(200, "image/bmp", "");
+    server.sendContent((const char*)hdr, offset);
+    const int CHUNK_ROWS = 24;
+    static uint8_t chunk[CHUNK_ROWS * 100];
+    for (int y = H - 1; y >= 0;) {
+        int n = 0;
+        while (n < CHUNK_ROWS && y >= 0) {
+            memcpy(chunk + n * rowBytes, buf + y * rowBytes, rowBytes);
+            n++;
+            y--;
+        }
+        server.sendContent((const char*)chunk, n * rowBytes);
+    }
+}
+
 void handleStatus() {
     readBattery();
     JsonDocument doc;
@@ -923,6 +1070,13 @@ void handleStatus() {
     t["clock24"] = clock24;
     t["rtc"] = rtc.present();
     doc["todos"] = todoCount;
+    JsonObject tm = doc["timer"].to<JsonObject>();
+    tm["active"] = timer.active;
+    tm["running"] = timer.running;
+    tm["finished"] = timer.finished;
+    tm["remainingMs"] = timerRemainingMs();
+    tm["totalMs"] = timer.totalMs;
+    tm["label"] = timer.label;
     doc["uptimeS"] = millis() / 1000;
     String body;
     serializeJson(doc, body);
@@ -943,7 +1097,7 @@ void handleFrame() {
 // POST /text?save=0   plain text -> shown once, not saved (Ask Claude answers)
 void handleTextPost() {
     String body = server.hasArg("plain") ? server.arg("plain") : String();
-    if (server.arg("save") == "0") setAnswer(body);
+    if (server.arg("save") == "0") setAnswer(body, server.arg("mono") == "1");
     else setNotes(body);
     sendNoContent();
 }
@@ -1029,6 +1183,69 @@ void handleRefresh() {
     sendNoContent();
 }
 
+void startTimer(uint32_t seconds, const String& label) {
+    if (mode != TIMER) modeBeforeTimer = (mode == NOTES || mode == TODO) ? mode : NOTES;
+    timer = Timer();
+    timer.active = timer.running = true;
+    timer.totalMs = seconds * 1000UL;
+    timer.endMs = millis() + timer.totalMs;
+    timer.label = cleanText(label).substring(0, 40);
+    mode = TIMER;
+    lastTimerSecond = -1;
+    requestRedraw(true);
+}
+
+void pauseResumeTimer() {
+    if (!timer.active || timer.finished) return;
+    if (timer.running) {
+        timer.remainingMs = timerRemainingMs();
+        timer.running = false;
+    } else {
+        timer.endMs = millis() + timer.remainingMs;
+        timer.running = true;
+    }
+    requestRedraw();
+}
+
+void cancelTimer() {
+    bool wasShowing = mode == TIMER;
+    timer = Timer();
+    if (wasShowing) {
+        mode = modeBeforeTimer;
+        requestRedraw(true);
+    }
+}
+
+// POST /timer {"action":"start","seconds":1500,"label":"Focus"} | {"action":"pause"} |
+//             {"action":"resume"} | {"action":"cancel"} | {"action":"add","seconds":60}
+void handleTimer() {
+    JsonDocument doc;
+    if (!readJsonBody(doc)) return;
+    String action = doc["action"] | "";
+    if (action == "start") {
+        uint32_t secs = doc["seconds"] | 0;
+        if (secs < 1 || secs > 24UL * 3600) {
+            server.send(400, "text/plain", "seconds must be 1..86400\n");
+            return;
+        }
+        startTimer(secs, doc["label"] | "");
+    } else if (action == "pause" || action == "resume") {
+        if (timer.active && (timer.running == (action == "pause"))) pauseResumeTimer();
+    } else if (action == "add" && timer.active && !timer.finished) {
+        uint32_t add = (doc["seconds"] | 60) * 1000UL;
+        timer.totalMs += add;
+        if (timer.running) timer.endMs += add;
+        else timer.remainingMs += add;
+        requestRedraw();
+    } else if (action == "cancel") {
+        cancelTimer();
+    } else {
+        server.send(400, "text/plain", "Unknown action\n");
+        return;
+    }
+    handleStatus();
+}
+
 void handlePowerOff() {
     server.send(200, "text/plain", "Turning off. Press the power button to wake.\n");
     powerOffRequested = true;
@@ -1046,6 +1263,8 @@ void handleResetWiFi() {
 void startServer() {
     server.on("/", HTTP_GET, handleRoot);
     server.on("/favicon.ico", HTTP_GET, handleFavicon);
+    server.on("/screen.bmp", HTTP_GET, handleScreen);
+    server.on("/jbm.woff2", HTTP_GET, handleFont);
     server.on("/status", HTTP_GET, handleStatus);
     server.on("/frame", HTTP_POST, handleFrame);
     server.on("/text", HTTP_POST, handleTextPost);
@@ -1057,6 +1276,7 @@ void startServer() {
     server.on("/time", HTTP_POST, handleTime);
     server.on("/refresh", HTTP_POST, handleRefresh);
     server.on("/power/off", HTTP_POST, handlePowerOff);
+    server.on("/timer", HTTP_POST, handleTimer);
     server.on("/reset-wifi", HTTP_GET, handleResetWiFi);
     server.onNotFound([]() { server.send(404, "text/plain", "Not found\n"); });
     server.begin();
@@ -1126,14 +1346,19 @@ void handleButtons() {
     if (p == PRESS_LONG) powerOff();
     if (p == PRESS_SHORT) setMode(mode == TODO ? NOTES : TODO);
 
-    if (poll(rightBtn, 0) == PRESS_SHORT) requestRedraw(true);
+    if (poll(rightBtn, 0) == PRESS_SHORT) {
+        if (mode == TIMER && timer.finished) cancelTimer();
+        else if (mode == TIMER && timer.active) pauseResumeTimer();
+        else requestRedraw(true);
+    }
 
     Press l = poll(leftBtn, INFO_HOLD_MS);
     if (l == PRESS_SHORT) {
         style.size = (style.size + 1) % SIZE_COUNT;
         styleChanged();
     } else if (l == PRESS_LONG) {
-        setMode(WAITING);
+        if (mode == TIMER) cancelTimer();
+        else setMode(WAITING);
     }
 }
 
@@ -1205,6 +1430,27 @@ void loop() {
         ntpJustSynced = false;
         writeRtcFromSystem();
         if (style.statusBar) requestRedraw();
+    }
+
+    // Timer tick: redraw once a second while counting, and finish at zero.
+    if (timer.active && timer.running) {
+        uint32_t left = timerRemainingMs();
+        if (left == 0) {
+            timer.running = false;
+            timer.finished = true;
+            timer.remainingMs = 0;
+            if (mode != TIMER) {
+                modeBeforeTimer = (mode == NOTES || mode == TODO) ? mode : NOTES;
+                mode = TIMER;
+            }
+            requestRedraw(true);
+        } else if (mode == TIMER) {
+            int sec = (int)((left + 999) / 1000);
+            if (sec != lastTimerSecond) {
+                lastTimerSecond = sec;
+                requestRedraw();
+            }
+        }
     }
 
     // Clock tick.

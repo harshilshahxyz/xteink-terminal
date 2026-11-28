@@ -4,7 +4,7 @@ Firmware that turns the **Xteink X4 Pro** into a small Wi-Fi e-ink screen. You c
 
 <p align="center">
   <img src="../../docs/media/screens/tasks.png" width="380" alt="Reader showing the date, time and battery bar above a to-do checklist">
-  <img src="../../docs/media/screens/sign.png" width="380" alt="Reader showing In a meeting in large centered text, with a charging bolt">
+  <img src="../../docs/media/screens/timer.png" width="380" alt="Reader showing a 20:37 countdown labeled Focus with a progress bar">
 </p>
 <p align="center"><sub>Rendered by the host test from the real firmware code. The reader shows the same pixels.</sub></p>
 
@@ -19,12 +19,17 @@ The X4 Pro is a different device from the original X4: it uses an ESP32-S3 inste
 - **Notes:** whatever you type on the page, saved on the reader, so it comes back after a restart.
 - **Tasks:** a to-do checklist. Open tasks are listed first and finished ones are crossed out. It's also saved on the reader.
 - **Claude answers:** streamed onto the screen as they're written. They don't overwrite your notes.
+- **Timer:** a countdown in large digits with a progress bar and the time it ends. It runs on the reader, so it keeps going after you close the browser.
+- **Python output:** code and its output in a terminal-style monospace view.
 - **Power off:** the current page stays on screen with an "Off" footer. E-ink needs no power to hold an image, so your to-do list stays readable while the reader sleeps. It also turns itself off at 3% battery.
-- **Text styles:** Sans, Serif or Mono in five sizes, plus Center (sign mode) and Invert. Settings are remembered.
+- **Text styles:** Sans, Serif or Mono (JetBrains Mono) in five sizes, plus Center (sign mode) and Invert. Settings are remembered.
 
 **On the page** (http://x4pro.local, or the IP address shown on the reader)
 - **Notes** tab: type and it streams to the reader.
 - **Tasks** tab: add, check off, edit, drag to reorder, and clear completed tasks.
+- **Timer** tab: presets (5, 15, 25, 50 min) or a custom length, an optional label, and pause, +1 min and cancel.
+- **Python** tab: write Python and run it. It runs in your browser (Pyodide, downloaded on the first run, so it needs internet), and the code and output appear on the reader.
+- **Reader mirror:** the sidebar shows the exact image on the e-ink screen, sent by the reader itself.
 - **Ask** tab: ask Claude, optionally with web search and with your notes and tasks as context. It uses your own API key, called straight from your browser, so the reader never sees it.
 - **Display** and **Device** panels: fonts and sizes, battery, Wi-Fi signal, screen controller, full refresh, reset Wi-Fi and turn off.
 
@@ -35,8 +40,8 @@ The page sets the reader's clock and time zone every time you open it, and the r
 | Button | Press | Hold |
 |---|---|---|
 | Power | Switch between Notes and Tasks | 1.5 s: turn off. Press again to wake. |
-| Right | Full refresh (clears ghosting) | |
-| Left | Next text size | 1 s: show the reader's address |
+| Right | Full refresh (clears ghosting). On the timer: pause or resume. | |
+| Left | Next text size | 1 s: show the reader's address. On the timer: cancel. |
 
 The original `mac-bridge/x4_tmux_bridge.py` still works unchanged. It sends terminal frames to `POST /frame`.
 
@@ -132,7 +137,7 @@ native-firmware/x4pro-terminal/test/host/run.sh
 | GET | `/` | | The control page |
 | GET | `/status` | | JSON with the battery, time, mode, style, IP, signal and screen controller |
 | POST | `/text` | plain text | Sets Notes, saved on the reader, and shows them |
-| POST | `/text?save=0` | plain text | Shows the text once without saving it (used for Claude answers) |
+| POST | `/text?save=0` | plain text | Shows the text once without saving it (used for Claude answers). Add `&mono=1` for monospace (used for Python). |
 | GET | `/text` | | The saved notes |
 | POST | `/todos` | `[{"t":"Buy milk","d":false}]` | Replaces the task list (up to 40 tasks), saves it and shows it. Add `?show=0` to save without switching the view. |
 | GET | `/todos` | | The saved task list |
@@ -140,6 +145,8 @@ native-firmware/x4pro-terminal/test/host/run.sh
 | POST | `/style` | `{"font":"serif","size":"l","center":false,"invert":false,"statusBar":true}` | Text style. Send any subset of fields. Saved. |
 | POST | `/time` | `{"epoch":1795870000,"offset":-300,"clock24":false}` | Sets the clock and the UTC offset in minutes. The page sends this automatically. |
 | POST | `/frame` | `{"cols":56,"rows":["..."],"cursor":[x,y]}` | Terminal frame (the original bridge protocol) |
+| POST | `/timer` | `{"action":"start","seconds":1500,"label":"Focus"}` | Starts a countdown. Other actions: `pause`, `resume`, `cancel`, and `add` with `seconds`. |
+| GET | `/screen.bmp` | | The current screen as a 1-bit 800 × 480 BMP (the reader mirror) |
 | POST | `/refresh` | | Full refresh |
 | POST | `/power/off` | | Turns off. Press the power button to wake. |
 | GET | `/reset-wifi` | | Clears saved Wi-Fi and reboots into setup |
@@ -155,5 +162,7 @@ native-firmware/x4pro-terminal/test/host/run.sh
 - **The fonts are ASCII only.** Curly quotes, dashes and bullets are swapped for plain ones. Emoji and accented letters are dropped.
 
 ## Credits
+
+[JetBrains Mono](https://www.jetbrains.com/lp/mono/) is used under the SIL Open Font License 1.1 (`firmware/src/fonts/OFL-JetBrainsMono.txt`). The reader's sizes were generated with Adafruit's `fontconvert`.
 
 The original firmware and bridge are by [Maddie D. Reese](https://github.com/maddiedreese/xteink-terminal) (MIT). The X4 Pro pinout, screen drivers, battery gauge, real-time clock and power handling come from the [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk) (MIT) and its reverse-engineering notes.

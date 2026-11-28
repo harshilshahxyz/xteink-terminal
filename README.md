@@ -35,13 +35,17 @@ The reader joins your Wi-Fi and serves a control page at **http://x4pro.local**.
 - **Notes:** type in the browser and the text streams to the e-ink screen. It's saved on the reader.
 - **Tasks:** a to-do list you manage from the page, shown on the reader as a checklist.
 - **Ask Claude:** answers stream onto the reader, with web search for current info. It uses your own API key, called from your browser.
+- **Timer:** a countdown on the reader in big JetBrains Mono digits. It keeps running without the browser.
+- **Python:** write Python in the browser and see the code and output on the reader.
+- **Reader mirror:** the page shows exactly what's on the e-ink screen.
 - **Clock and battery:** a status bar with the date, time and charge. A hardware clock keeps time while the reader is off.
 - **Power off:** your list stays on screen with no power, because that's how e-ink works.
 - **Terminal mirror:** a Python bridge (`mac-bridge/x4_tmux_bridge.py`) sends a `tmux` pane to the reader. This works on both devices.
 
 <p align="center">
   <img src="docs/media/screens/tasks.png" width="300" alt="To-do list with clock and battery bar">
-  <img src="docs/media/screens/off.png" width="300" alt="Reader turned off, still showing the to-do list">
+  <img src="docs/media/screens/timer.png" width="300" alt="Countdown timer on the reader">
+  <img src="docs/media/screens/python.png" width="300" alt="Python code and output on the reader">
 </p>
 
 ## Quick start (X4 Pro)
