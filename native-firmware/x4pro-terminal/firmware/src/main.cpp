@@ -118,6 +118,7 @@ struct Style {
     bool center = false;
     bool invert = false;
     bool statusBar = true;
+    bool nav = true;  // touch buttons along the bottom of the reader
 } style;
 
 const GFXfont* styleFont() { return FONTS[style.family][min<int>(style.size, 3)]; }
@@ -157,7 +158,10 @@ int16_t dotX[TOUCH_DOTS], dotY[TOUCH_DOTS];
 uint8_t dotCount = 0;
 const int16_t TARGET_X = 100, TARGET_Y = 150;
 
-enum HitKind : uint8_t { HIT_TODO, HIT_TIMER_TOGGLE, HIT_TIMER_ADD, HIT_TIMER_CANCEL, HIT_TIMER_PRESET, HIT_TIMER_AGAIN, HIT_MENU };
+enum HitKind : uint8_t {
+    HIT_TODO, HIT_TIMER_TOGGLE, HIT_TIMER_ADD, HIT_TIMER_CANCEL, HIT_TIMER_PRESET, HIT_TIMER_AGAIN, HIT_MENU,
+    HIT_NAV, HIT_SCROLL, HIT_TEST_DONE
+};
 struct Hit {
     int16_t x, y, w, h;
     uint8_t kind;
@@ -171,9 +175,11 @@ void addHit(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t kind, uint16_t a
     if (hitCount < MAX_HITS) hits[hitCount++] = {x, y, w, h, kind, arg};
 }
 
-enum MenuItem : uint8_t { MI_NOTES, MI_TASKS, MI_TIMER, MI_INFO, MI_TOUCH, MI_OFF };
-const char* const MENU_LABELS[] = {"Notes", "Tasks", "Timer", "Show address", "Touch test", "Turn off"};
-const uint8_t MENU_COUNT = 6;
+enum MenuItem : uint8_t { MI_NOTES, MI_TASKS, MI_TIMER, MI_SIZE, MI_REFRESH, MI_INFO, MI_TOUCH, MI_OFF };
+const char* const MENU_LABELS[] = {"Notes", "Tasks", "Timer", "Text size", "Full refresh", "Show address", "Touch test", "Turn off"};
+const char* const SIZE_LABELS[] = {"S", "M", "L", "XL", "Huge"};
+const int16_t NAV_H = 58;
+int lastNavTimerMin = -1;
 const uint16_t TIMER_PRESETS[] = {5, 15, 25, 50};
 
 // Scrolling: lines hidden below the visible window (0 = follow the end).
@@ -265,6 +271,7 @@ void loadState() {
     style.center = prefs.getBool("center", false);
     style.invert = prefs.getBool("invert", false);
     style.statusBar = prefs.getBool("bar", true);
+    style.nav = prefs.getBool("nav", true);
     tzOffsetMin = prefs.getShort("tz", 0);
     clock24 = prefs.getBool("clock24", false);
     notes = prefs.getString("notes", "");
@@ -289,6 +296,7 @@ void saveStyle() {
     prefs.putBool("center", style.center);
     prefs.putBool("invert", style.invert);
     prefs.putBool("bar", style.statusBar);
+    prefs.putBool("nav", style.nav);
     prefs.end();
 }
 
@@ -563,6 +571,8 @@ uint16_t paper() { return style.invert ? 0 : 1; }
 
 bool barVisible() { return style.statusBar && mode != TERMINAL; }
 int16_t contentTop() { return barVisible() ? BAR_H + 14 : MARGIN_Y; }
+bool navVisible() { return touchPresent && style.nav && !sleepingRender && mode != TERMINAL && mode != TOUCHTEST; }
+int16_t contentBottom() { return navVisible() ? H - NAV_H - 12 : H - MARGIN_Y; }
 
 void drawCentered(const String& s, int16_t y) {
     canvas.setCursor(max<int>(MARGIN_X, (W - textWidth(s)) / 2), y);
@@ -641,7 +651,9 @@ void drawWaiting() {
     setFontBoth(&FreeSans12pt7b, 1);
     drawCentered("http://" + WiFi.localIP().toString(), 330);
     setFontBoth(&FreeSans9pt7b, 1);
-    if (touchPresent) {
+    if (navVisible()) {
+        drawCentered("Tap Notes, Tasks or Timer below. Hold the power button to turn off.", 395);
+    } else if (touchPresent) {
         drawCentered("Swipe to switch views    Home key: menu    Hold power to turn off", 430);
     } else {
         drawCentered("Power: switch view / hold to turn off    Right: refresh    Left: text size", 430);
@@ -661,7 +673,7 @@ void drawText(const String& body) {
     const int16_t lineH = f->yAdvance * scale;
     const int16_t ascent = lineH * 3 / 4;
     const uint8_t MAX_LINES = 24;
-    const uint8_t maxLines = (uint8_t)max<int>(1, min<int>((H - top0 - MARGIN_Y) / lineH, MAX_LINES));
+    const uint8_t maxLines = (uint8_t)max<int>(1, min<int>((contentBottom() - top0) / lineH, MAX_LINES));
     static String lines[MAX_LINES];
     uint8_t total = 0;
     uint8_t n = wrapText(body, W - 2 * MARGIN_X, lines, maxLines, true, scrollBack, &total);
@@ -676,7 +688,7 @@ void drawText(const String& body) {
     // Centered style also centers the block vertically: good for signs.
     const bool center = style.center && !mono;
     int16_t top = top0;
-    if (center) top = max<int>(top0, top0 + (H - top0 - MARGIN_Y - n * lineH) / 2);
+    if (center) top = max<int>(top0, top0 + (contentBottom() - top0 - n * lineH) / 2);
 
     int16_t caretX = MARGIN_X, caretY = top;
     for (uint8_t i = 0; i < n; i++) {
@@ -689,7 +701,7 @@ void drawText(const String& body) {
     }
     // Scroll position: a thin bar on the right edge when the text is longer than the screen.
     if (total > maxLines && !sleepingRender) {
-        const int16_t trackTop = top0, trackH = H - MARGIN_Y - top0;
+        const int16_t trackTop = top0, trackH = contentBottom() - top0;
         const int16_t thumbH = max<int>(24, trackH * maxLines / total);
         const int16_t firstLine = total - maxLines - scrollBack;
         const int16_t thumbY = trackTop + (int32_t)(trackH - thumbH) * firstLine / max<int>(1, total - maxLines);
@@ -697,7 +709,7 @@ void drawText(const String& body) {
         canvas.fillRect(W - 15, thumbY, 7, thumbH, ink());
     }
     // Caret after the last character while writing notes (not on answers or signs).
-    if (mode == NOTES && scrollBack == 0 && !style.center && !sleepingRender && caretY + lineH <= H) {
+    if (mode == NOTES && scrollBack == 0 && !style.center && !sleepingRender && caretY + lineH <= contentBottom() + 8) {
         canvas.fillRect(caretX, caretY + lineH / 8, 2 * styleScale(), lineH * 3 / 4, ink());
     }
 }
@@ -726,7 +738,7 @@ void drawTodos() {
     const int16_t ascent = lineH * 3 / 4;
     const int16_t box = max<int>(18, lineH * 7 / 10);
     const int16_t textX = MARGIN_X + box + 18;
-    const int16_t bottom = H - MARGIN_Y;
+    const int16_t bottom = contentBottom();
 
     uint8_t left = 0;
     for (uint8_t i = 0; i < todoCount; i++)
@@ -766,7 +778,10 @@ void drawTodos() {
         if (y + need > bottom && k > todoFirst) {
             todoShownEnd = k;
             setFontBoth(&FreeSans9pt7b, 1);
-            drawRight("+" + String(n - k) + (touchPresent ? " more - swipe up" : " more"), W - MARGIN_X, bottom + 4);
+            String more = "+" + String(n - k) + " more";
+            if (navVisible()) more += " - tap the down arrow";
+            else if (touchPresent) more += " - swipe up";
+            drawRight(more, W - MARGIN_X, bottom + 4);
             return;
         }
         // The whole row is the tap target, not just the small box.
@@ -826,15 +841,17 @@ void drawTimerPresets() {
     drawCentered("Timer", top + 36);
     setFontBoth(&FreeSans12pt7b, 1);
     drawCentered("Tap a length to start", top + 72);
-    const int16_t bw = 300, bh = 104, gap = 24;
-    const int16_t x0 = (W - 2 * bw - gap) / 2, y0 = top + 96;
+    const int16_t gap = 20, bw = 300;
+    const int16_t y0 = top + 90;
+    const int16_t bh = min<int>(104, (contentBottom() - 30 - y0 - gap) / 2);
+    const int16_t x0 = (W - 2 * bw - gap) / 2;
     for (uint8_t i = 0; i < 4; i++) {
         int16_t x = x0 + (i % 2) * (bw + gap), y = y0 + (i / 2) * (bh + gap);
         drawButton(x, y, bw, bh, String(TIMER_PRESETS[i]) + " min", &FreeSans24pt7b, false, HIT_TIMER_PRESET,
                    TIMER_PRESETS[i]);
     }
     setFontBoth(&FreeSans9pt7b, 1);
-    drawCentered("Any other length: use the Timer tab on the page", H - MARGIN_Y);
+    drawCentered("Any other length: use the Timer tab on the page", contentBottom());
 }
 
 void drawTimer() {
@@ -845,7 +862,7 @@ void drawTimer() {
     }
     const int16_t top = contentTop();
     const uint32_t left = timerRemainingMs();
-    const int16_t btnH = 56, btnY = H - MARGIN_Y - btnH;
+    const int16_t btnH = 54, btnY = contentBottom() - btnH;
 
     // Label
     setFontBoth(&FreeSans12pt7b, 1);
@@ -902,6 +919,22 @@ void drawTimer() {
     drawButton(x0 + 2 * (bw + gap), btnY, bw, btnH, "Cancel", &FreeSans18pt7b, false, HIT_TIMER_CANCEL);
 }
 
+// Menu items: the views are only listed when the tab bar is hidden.
+uint8_t menuItems(uint8_t* out) {
+    uint8_t n = 0;
+    if (!navVisible()) {
+        out[n++] = MI_NOTES;
+        out[n++] = MI_TASKS;
+        out[n++] = MI_TIMER;
+    }
+    out[n++] = MI_SIZE;
+    out[n++] = MI_REFRESH;
+    out[n++] = MI_INFO;
+    out[n++] = MI_TOUCH;
+    out[n++] = MI_OFF;
+    return n;
+}
+
 void drawMenu() {
     canvas.setTextColor(ink());
     const int16_t top = contentTop();
@@ -909,27 +942,90 @@ void drawMenu() {
     canvas.setCursor(MARGIN_X, top + 30);
     canvas.print("Menu");
     setFontBoth(&FreeSans9pt7b, 1);
-    drawRight("Home key to close", W - MARGIN_X, top + 28);
-    const int16_t listTop = top + 48;
-    const int16_t rowH = min<int>(58, (H - MARGIN_Y - listTop) / MENU_COUNT);
-    const Mode current[] = {NOTES, TODO, TIMER, WAITING, TOUCHTEST, MENU};
+    drawRight(navVisible() ? "Tap Menu again to close" : "Home key to close", W - MARGIN_X, top + 28);
+    uint8_t items[8];
+    const uint8_t count = menuItems(items);
+    const int16_t listTop = top + 46;
+    const int16_t rowH = min<int>(58, (contentBottom() + 8 - listTop) / count);
     setFontBoth(&FreeSans18pt7b, 1);
     const int16_t capH = FreeSans18pt7b.glyph['A' - FreeSans18pt7b.first].height;
-    for (uint8_t i = 0; i < MENU_COUNT; i++) {
+    for (uint8_t i = 0; i < count; i++) {
+        const uint8_t item = items[i];
         int16_t y = listTop + i * rowH;
-        canvas.drawFastHLine(MARGIN_X, y, W - 2 * MARGIN_X, ink());
-        if (current[i] == modeBeforeMenu) canvas.fillCircle(MARGIN_X + 10, y + rowH / 2, 5, ink());
-        canvas.setCursor(MARGIN_X + 32, y + (rowH + capH) / 2);
-        canvas.print(MENU_LABELS[i]);
-        // Chevron
+        if (i) canvas.drawFastHLine(MARGIN_X, y, W - 2 * MARGIN_X, ink());
+        const int16_t baseline = y + (rowH + capH) / 2;
+        canvas.setCursor(MARGIN_X + 8, baseline);
+        canvas.print(MENU_LABELS[item]);
         int16_t cx = W - MARGIN_X - 14, cy = y + rowH / 2;
-        for (int8_t d = 0; d < 2; d++) {
-            canvas.drawLine(cx - 6 + d, cy - 9, cx + 2 + d, cy, ink());
-            canvas.drawLine(cx + 2 + d, cy, cx - 6 + d, cy + 9, ink());
+        if (item == MI_SIZE) {
+            // Current size, then the next one it will switch to.
+            setFontBoth(&FreeSans12pt7b, 1);
+            drawRight(String(SIZE_LABELS[style.size]) + "  >  " + SIZE_LABELS[(style.size + 1) % SIZE_COUNT],
+                      W - MARGIN_X - 4, baseline - 2);
+            setFontBoth(&FreeSans18pt7b, 1);
+        } else {
+            for (int8_t d = 0; d < 2; d++) {
+                canvas.drawLine(cx - 6 + d, cy - 9, cx + 2 + d, cy, ink());
+                canvas.drawLine(cx + 2 + d, cy, cx - 6 + d, cy + 9, ink());
+            }
         }
-        addHit(0, y, W, rowH, HIT_MENU, i);
+        addHit(0, y, W, rowH, HIT_MENU, item);
     }
-    canvas.drawFastHLine(MARGIN_X, listTop + MENU_COUNT * rowH, W - 2 * MARGIN_X, ink());
+}
+
+// The tab bar: Notes, Tasks, Timer, Menu, plus up/down arrows when there's more to see.
+void drawNav() {
+    const int16_t y0 = H - NAV_H;
+    canvas.fillRect(0, y0, W, NAV_H, paper());
+    canvas.drawFastHLine(0, y0, W, ink());
+    canvas.drawFastHLine(0, y0 + 1, W, ink());
+
+    bool scrollable = false, canUp = false, canDown = false;
+    if (mode == NOTES || mode == ANSWER) {
+        scrollable = lastTotalLines > lastPageLines;
+        canUp = scrollable && scrollBack < lastTotalLines - lastPageLines;
+        canDown = scrollBack > 0;
+    } else if (mode == TODO) {
+        scrollable = todoFirst > 0 || todoShownEnd < todoTotal;
+        canUp = todoFirst > 0;
+        canDown = todoShownEnd < todoTotal;
+    }
+    const int16_t arrowW = 90;
+    const int16_t tabsW = W - (scrollable ? 2 * arrowW : 0);
+    const Mode tabModes[] = {NOTES, TODO, TIMER, MENU};
+    String labels[] = {"Notes", "Tasks", "Timer", "Menu"};
+    if (timer.active && !timer.finished && mode != TIMER) {
+        uint32_t m = (timerRemainingMs() + 59999) / 60000;
+        labels[2] = m >= 60 ? "Timer " + String(m / 60) + "h" + String(m % 60) : "Timer " + String(m) + "m";
+        lastNavTimerMin = (int)m;
+    }
+    setFontBoth(&FreeSans12pt7b, 1);
+    const int16_t capH = FreeSans12pt7b.glyph['A' - FreeSans12pt7b.first].height;
+    for (uint8_t i = 0; i < 4; i++) {
+        const int16_t x = i * tabsW / 4, w = (i + 1) * tabsW / 4 - x;
+        const bool active = mode == tabModes[i];
+        if (active) canvas.fillRoundRect(x + 6, y0 + 8, w - 12, NAV_H - 14, 8, ink());
+        else if (i) canvas.drawFastVLine(x, y0 + 14, NAV_H - 26, ink());
+        canvas.setTextColor(active ? paper() : ink());
+        canvas.setCursor(x + (w - textWidth(labels[i])) / 2, y0 + 2 + (NAV_H + capH) / 2);
+        canvas.print(labels[i]);
+        canvas.setTextColor(ink());
+        addHit(x, y0 - 10, w, NAV_H + 10, HIT_NAV, i);
+    }
+    if (!scrollable) return;
+    for (uint8_t k = 0; k < 2; k++) {
+        const int16_t x = tabsW + k * arrowW;
+        const bool enabled = k == 0 ? canUp : canDown;
+        canvas.drawFastVLine(x, y0 + 2, NAV_H - 2, ink());
+        const int16_t cx = x + arrowW / 2, cy = y0 + NAV_H / 2 + 1, s = 13;
+        const int16_t tipY = k == 0 ? cy - 11 : cy + 11, baseY = k == 0 ? cy + 9 : cy - 9;
+        if (enabled) {
+            canvas.fillTriangle(cx, tipY, cx - s - 3, baseY, cx + s + 3, baseY, ink());
+            addHit(x, y0 - 10, arrowW, NAV_H + 10, HIT_SCROLL, k);
+        } else {
+            canvas.drawTriangle(cx, tipY, cx - s - 3, baseY, cx + s + 3, baseY, ink());
+        }
+    }
 }
 
 void drawTouchTest() {
@@ -946,7 +1042,8 @@ void drawTouchTest() {
         drawCentered("Tap the center of the circle", 300);
         setFontBoth(&FreeSans9pt7b, 1);
         drawCentered(touchPresent ? "This lines touch up with the screen." : "No touch controller found.", 340);
-        drawCentered("Home key to cancel", H - MARGIN_Y);
+        // Centered horizontally, so it works before the orientation is known.
+        drawButton((W - 200) / 2, H - MARGIN_Y - 52, 200, 52, "Cancel", &FreeSans18pt7b, false, HIT_TEST_DONE);
         return;
     }
     setFontBoth(&FreeSans18pt7b, 1);
@@ -960,8 +1057,8 @@ void drawTouchTest() {
     String info = String("Orientation: ") + (touchCfg.flipX ? "X flipped" : "X normal") + ", " +
                   (touchCfg.flipY ? "Y flipped" : "Y normal");
     if (dotCount) info += "    Last tap: " + String(dotX[dotCount - 1]) + ", " + String(dotY[dotCount - 1]);
-    drawCentered(info, H - MARGIN_Y - 24);
-    drawCentered("Home key or swipe to finish", H - MARGIN_Y);
+    drawCentered(info, H - MARGIN_Y - 64);
+    drawButton((W - 200) / 2, H - MARGIN_Y - 52, 200, 52, "Done", &FreeSans18pt7b, true, HIT_TEST_DONE);
 }
 
 void drawTerminal() {
@@ -985,7 +1082,17 @@ void render() {
     if (barVisible() || sleepingRender) drawStatusBar();
     switch (mode) {
         case WAITING: drawWaiting(); break;
-        case NOTES: drawText(notes); break;
+        case NOTES:
+            if (notes.length() == 0 && !sleepingRender) {
+                canvas.setTextColor(ink());
+                setFontBoth(&FreeSans18pt7b, 1);
+                drawCentered("No notes yet", (contentTop() + contentBottom()) / 2 - 10);
+                setFontBoth(&FreeSans12pt7b, 1);
+                drawCentered(String("Type them at http://") + HOSTNAME + ".local", (contentTop() + contentBottom()) / 2 + 30);
+            } else {
+                drawText(notes);
+            }
+            break;
         case ANSWER: drawText(answer); break;
         case TIMER: drawTimer(); break;
         case TODO: drawTodos(); break;
@@ -993,6 +1100,7 @@ void render() {
         case MENU: drawMenu(); break;
         case TOUCHTEST: drawTouchTest(); break;
     }
+    if (navVisible()) drawNav();
     if (sleepingRender) hitCount = 0;
 }
 
@@ -1323,6 +1431,7 @@ void handleStatus() {
     doc["center"] = style.center;
     doc["invert"] = style.invert;
     doc["statusBar"] = style.statusBar;
+    doc["nav"] = style.nav;
     JsonObject b = doc["battery"].to<JsonObject>();
     b["known"] = batt.known;
     b["pct"] = batt.pct;
@@ -1432,6 +1541,7 @@ void handleStyle() {
     if (doc["center"].is<bool>()) style.center = doc["center"].as<bool>();
     if (doc["invert"].is<bool>()) style.invert = doc["invert"].as<bool>();
     if (doc["statusBar"].is<bool>()) style.statusBar = doc["statusBar"].as<bool>();
+    if (doc["nav"].is<bool>()) style.nav = doc["nav"].as<bool>();
     styleChanged();
     handleStatus();
 }
@@ -1531,10 +1641,7 @@ void handleTimer() {
 void goMode(Mode m) {
     Mode from = mode == MENU || mode == TOUCHTEST ? modeBeforeMenu : mode;
     if (m == TIMER && from != TIMER) modeBeforeTimer = (from == NOTES || from == TODO) ? from : NOTES;
-    if (m == mode) {
-        requestRedraw(true);
-        return;
-    }
+    if (m == mode) return;
     setMode(m);
 }
 
@@ -1571,11 +1678,34 @@ void toggleTodo(uint8_t i) {
     requestRedraw();
 }
 
+// dir < 0: earlier content (up), dir > 0: later content (down).
+void scrollBy(int dir) {
+    if (mode == NOTES || mode == ANSWER) {
+        const uint8_t step = lastPageLines > 1 ? lastPageLines - 1 : 1;
+        const uint8_t maxBack = lastTotalLines > lastPageLines ? lastTotalLines - lastPageLines : 0;
+        uint8_t before = scrollBack;
+        if (dir > 0) scrollBack = scrollBack > step ? scrollBack - step : 0;
+        else scrollBack = min<int>(maxBack, scrollBack + step);
+        if (scrollBack != before) requestRedraw();
+    } else if (mode == TODO) {
+        uint8_t before = todoFirst;
+        const uint8_t shown = todoShownEnd > todoFirst ? todoShownEnd - todoFirst : 1;
+        if (dir > 0 && todoShownEnd < todoTotal) todoFirst = todoShownEnd;
+        else if (dir < 0) todoFirst = todoFirst > shown ? todoFirst - shown : 0;
+        if (todoFirst != before) requestRedraw();
+    }
+}
+
 void menuAction(uint8_t item) {
     switch (item) {
         case MI_NOTES: goMode(NOTES); break;
         case MI_TASKS: goMode(TODO); break;
         case MI_TIMER: goMode(TIMER); break;
+        case MI_SIZE:
+            style.size = (style.size + 1) % SIZE_COUNT;
+            styleChanged();
+            break;
+        case MI_REFRESH: closeMenu(); requestRedraw(true); break;
         case MI_INFO: goMode(WAITING); break;
         case MI_TOUCH: startTouchTest(); break;
         case MI_OFF:
@@ -1589,6 +1719,18 @@ void menuAction(uint8_t item) {
 void onTap(float nx, float ny) {
     int16_t x, y;
     if (mode == TOUCHTEST) {
+        int16_t rx, ry;
+        toScreen(nx, ny, rx, ry, false);
+        // The centered Cancel/Done button, checked in both vertical orientations
+        // because phase 0 runs before we know which way is up.
+        for (uint8_t i = 0; i < hitCount; i++) {
+            const Hit& h = hits[i];
+            if (h.kind != HIT_TEST_DONE || rx < h.x || rx >= h.x + h.w) continue;
+            if ((ry >= h.y && ry < h.y + h.h) || (H - 1 - ry >= h.y && H - 1 - ry < h.y + h.h)) {
+                closeMenu();
+                return;
+            }
+        }
         if (touchTestPhase == 0) {
             // One tap on the top-left target tells us how the digitizer is mounted.
             int16_t rx, ry;
@@ -1630,6 +1772,15 @@ void onTap(float nx, float ny) {
                 break;
             }
             case HIT_MENU: menuAction(h.arg); break;
+            case HIT_NAV:
+                if (h.arg == 3) {
+                    if (mode == MENU) closeMenu();
+                    else openMenu();
+                } else {
+                    goMode(h.arg == 0 ? NOTES : h.arg == 1 ? TODO : TIMER);
+                }
+                break;
+            case HIT_SCROLL: scrollBy(h.arg == 0 ? -1 : 1); break;
         }
         return;
     }
@@ -1664,19 +1815,7 @@ void onSwipe(float sx, float sy, float ex, float ey) {
         return;
     }
     // Up/down: scroll. Finger moving up shows what comes after.
-    if (mode == NOTES || mode == ANSWER) {
-        const uint8_t step = lastPageLines > 1 ? lastPageLines - 1 : 1;
-        const uint8_t maxBack = lastTotalLines > lastPageLines ? lastTotalLines - lastPageLines : 0;
-        uint8_t before = scrollBack;
-        if (dy < 0) scrollBack = scrollBack > step ? scrollBack - step : 0;
-        else scrollBack = min<int>(maxBack, scrollBack + step);
-        if (scrollBack != before) requestRedraw();
-    } else if (mode == TODO) {
-        uint8_t before = todoFirst;
-        if (dy < 0 && todoShownEnd < todoTotal) todoFirst = todoShownEnd;
-        else if (dy > 0) todoFirst = todoFirst > (todoShownEnd - todoFirst) ? todoFirst - (todoShownEnd - todoFirst) : 0;
-        if (todoFirst != before) requestRedraw();
-    }
+    scrollBy(dy < 0 ? 1 : -1);
 }
 
 void handleTouch() {
@@ -1930,6 +2069,8 @@ void loop() {
                 lastTimerSecond = sec;
                 requestRedraw();
             }
+        } else if (navVisible() && (int)((left + 59999) / 60000) != lastNavTimerMin) {
+            requestRedraw();  // the countdown on the Timer tab
         }
     }
 

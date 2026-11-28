@@ -290,6 +290,7 @@ details[open] summary svg{transform:rotate(180deg)}
      <label class="check"><input type="checkbox" id="statusBar">Clock &amp; battery bar</label>
      <label class="check"><input type="checkbox" id="center">Center text</label>
      <label class="check"><input type="checkbox" id="invert">Invert display</label>
+     <label class="check hidden" id="navRow"><input type="checkbox" id="nav">Touch buttons on the reader</label>
     </div>
    </div>
   </details>
@@ -326,7 +327,7 @@ details[open] summary svg{transform:rotate(180deg)}
      <div class="lbl">Touchscreen</div>
      <label class="check"><input type="checkbox" id="twake">Tap the screen to wake</label>
      <div class="btns"><button class="btn" id="ttest">Touch test</button></div>
-     <p class="note">On the reader: tap tasks to check them off, swipe left or right to switch views, swipe up or down to scroll, and press the Home key for the menu. Tap to wake keeps the touch controller on while the reader is off, so it uses more battery.</p>
+     <p class="note">On the reader, use the buttons along the bottom: Notes, Tasks, Timer and Menu, plus arrows when there's more to scroll. Tap a task to check it off. Swiping left, right, up or down and the Home key work as shortcuts. Tap to wake keeps the touch controller on while the reader is off, so it uses more battery.</p>
     </div>
    </div>
   </details>
@@ -439,14 +440,15 @@ $('#clearDone').onclick=()=>{tasks=tasks.filter(t=>!t.d);saveTasks()};
 function paint(s){
  $$('#font button').forEach(b=>b.classList.toggle('on',b.dataset.v===s.font));
  $$('#size button').forEach(b=>b.classList.toggle('on',b.dataset.v===s.size));
- $('#center').checked=!!s.center;$('#invert').checked=!!s.invert;$('#statusBar').checked=s.statusBar!==false;
+ $('#center').checked=!!s.center;$('#invert').checked=!!s.invert;$('#statusBar').checked=s.statusBar!==false;$('#nav').checked=s.nav!==false;
+ $('#navRow').classList.toggle('hidden',!(s.touch&&s.touch.present));
  // The writing area previews the reader's font family.
  [notes,q].forEach(el=>{el.classList.toggle('f-sans',s.font==='sans');el.classList.toggle('f-mono',s.font==='mono')});
 }
 async function setStyle(patch){try{const r=await json('/style',patch);showStatus(await r.json());refreshMirror()}catch(e){status('Offline','bad')}}
 $$('#font button').forEach(b=>b.onclick=()=>setStyle({font:b.dataset.v}));
 $$('#size button').forEach(b=>b.onclick=()=>setStyle({size:b.dataset.v}));
-['center','invert','statusBar'].forEach(id=>$('#'+id).onchange=e=>setStyle({[id]:e.target.checked}));
+['center','invert','statusBar','nav'].forEach(id=>$('#'+id).onchange=e=>setStyle({[id]:e.target.checked}));
 
 // ---------- Device ----------
 function confirmBtn(btn,label,action){

@@ -10,7 +10,7 @@ Firmware that turns the **Xteink X4 Pro** into a small Wi-Fi e-ink screen. You c
 
 The X4 Pro is a different device from the original X4: it uses an ESP32-S3 instead of an ESP32-C3, its display pins are different, and its screen controller depends on the production batch (SSD1677, UC8179 or UC8279). This port talks to the hardware through the [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk), the same layer CrossPoint uses on the X4 Pro. The SDK has the confirmed pinout and picks the right screen driver at boot.
 
-> **Status:** working on real hardware (one SSD1677 unit so far). Other batches haven't been confirmed. If you try one, please open an issue with the **Screen** line from the Device panel.
+> **Status:** working on real hardware, including touch (one UC8279 unit so far). Other batches haven't been confirmed. If you try one, please open an issue with the **Screen** line from the Device panel.
 
 ## Features
 
@@ -23,7 +23,7 @@ The X4 Pro is a different device from the original X4: it uses an ESP32-S3 inste
 - **Python output:** code and its output in a terminal-style monospace view.
 - **Power off:** the current page stays on screen with an "Off" footer. E-ink needs no power to hold an image, so your to-do list stays readable while the reader sleeps. It also turns itself off at 3% battery.
 - **Text styles:** Sans, Serif or Mono (JetBrains Mono) in five sizes, plus Center (sign mode) and Invert. Settings are remembered.
-- **Touchscreen:** tap a task to check it off (the page updates within a few seconds), tap timer presets and buttons, swipe left or right to switch views, swipe up or down to scroll long text or task lists, and press the Home key for a menu. See [Touch](#touch).
+- **Touchscreen:** a tab bar along the bottom (Notes, Tasks, Timer, Menu) with up/down arrows when there's more to scroll. Tap a task to check it off (the page updates within a few seconds), and tap timer presets and buttons. See [Touch](#touch).
 
 **On the page** (http://x4pro.local, or the IP address shown on the reader)
 - **Notes** tab: type and it streams to the reader.
@@ -46,21 +46,25 @@ The page sets the reader's clock and time zone every time you open it, and the r
 
 **Touch**
 
+Everything is on screen: a tab bar along the bottom with **Notes**, **Tasks**, **Timer** and **Menu**, and **▲ ▼** arrows at its right end whenever there's more to scroll (a hollow arrow means you're at that end). While a timer runs, its tab shows the minutes left, like **Timer 14m**. You can hide the bar under **Display → Touch buttons on the reader**.
+
 | Gesture | Where | Does |
 |---|---|---|
+| Tap | Tab bar | Switches view. **Menu** opens the menu; tap it again to close. |
 | Tap | A task | Checks it off, or back on. Saved, and the page picks it up. |
 | Tap | Timer screen | Presets (5, 15, 25, 50 min) when no timer is running; Pause/Resume, +1 min and Cancel while it runs; Again or Dismiss when it ends. Tapping the digits also pauses. |
-| Swipe left / right | Anywhere | Next / previous view: Notes, Tasks, Timer, and the last answer if there is one |
-| Swipe up / down | Notes, answers, tasks | Scroll a page at a time. A bar on the right shows where you are. |
-| Home key | Anywhere | Menu: Notes, Tasks, Timer, Show address, Touch test, Turn off. Press again to close. |
+| Tap | Menu | Text size (cycles S to Huge), Full refresh, Show address, Touch test, Turn off |
+| Swipe left / right | Anywhere | Shortcut: next / previous view, including the last answer if there is one |
+| Swipe up / down | Notes, answers, tasks | Shortcut for the arrows: a page at a time |
+| Home key | Anywhere | Shortcut for Menu |
 
 <p align="center">
   <img src="../../docs/media/screens/timer-presets.png" width="260" alt="Timer presets: 5, 15, 25 and 50 minute buttons">
   <img src="../../docs/media/screens/timer.png" width="260" alt="Running timer with Pause, +1 min and Cancel buttons">
-  <img src="../../docs/media/screens/menu.png" width="260" alt="Home key menu">
+  <img src="../../docs/media/screens/menu.png" width="260" alt="Menu: text size, full refresh, show address, touch test, turn off">
 </p>
 
-**First time: run the touch test.** Open it from the menu or from **Device → Touch test** on the page, then tap the circle in the top-left corner. That one tap sets which way the touch panel is mounted (it varies, and isn't confirmed for every unit). Then tap around: each dot should land under your finger.
+**If taps land in the wrong place, run the touch test.** Open it from **Menu → Touch test** or **Device → Touch test** on the page, then tap the circle in the top-left corner. That one tap sets which way the touch panel is mounted. Then tap around: each dot should land under your finger. Tap **Done** when you're finished.
 
 **Tap to wake** (Device panel, off by default) keeps the touch controller powered while the reader is off, so a tap wakes it like the power button does. It uses more battery while off, and it never arms after a low-battery shutdown.
 
@@ -192,7 +196,7 @@ native-firmware/x4pro-terminal/test/host/run.sh
 - **The battery shows unknown.** The fuel gauge needs a moment after the first boot. Check again a minute later.
 - **`x4pro.local` doesn't load.** Some networks block `.local` names. Use the IP address instead: hold Left on the reader to show it.
 - **Battery life.** Wi-Fi stays on while the reader is awake, so expect hours, not weeks. Turn it off when you're done; the screen keeps showing your list.
-- **Taps land in the wrong place.** Run the touch test (Home key → Touch test) and tap the circle. If the touchscreen doesn't respond at all, check `pio device monitor` for the `Touch:` line at boot and open an issue with it.
+- **Taps land in the wrong place.** Run the touch test (Menu → Touch test) and tap the circle. If the touchscreen doesn't respond at all, check `pio device monitor` for the `Touch:` line at boot and open an issue with it.
 - **The page doesn't show a task I checked on the reader.** It polls every 3 seconds while the tab is visible. If you were editing a task at that moment, it updates when you click out.
 - **The fonts are ASCII only.** Curly quotes, dashes and bullets are swapped for plain ones. Emoji and accented letters are dropped.
 

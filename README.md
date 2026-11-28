@@ -26,7 +26,7 @@ The reader joins your Wi-Fi and serves a control page at **http://x4pro.local**.
 | **Notes** | Type in the browser and the text streams to the e-ink screen. Saved on the reader. |
 | **Tasks** | A to-do list you manage from the page, shown on the reader as a checklist. Saved on the reader. |
 | **Timer** | A countdown in big digits with a progress bar. It runs on the reader, so it keeps going after you close the page. |
-| **Touchscreen** | Tap tasks to check them off, start a timer with a tap, swipe between views, scroll long answers, and use the Home key menu. No laptop needed. |
+| **Touchscreen** | A tab bar along the bottom of the reader (Notes, Tasks, Timer, Menu). Tap tasks to check them off, start a timer with a tap, scroll long answers with the arrows. No laptop needed. |
 | **Python** | Write Python in the browser and run it. The code and its output appear on the reader like a terminal. |
 | **Ask Claude** | Answers stream onto the reader, with web search for current info like weather and news. Uses your own API key, called from your browser. |
 | **Clock & battery** | A status bar with the date, time and charge. A hardware clock keeps time while the reader is off. |
@@ -57,7 +57,7 @@ The sidebar's **reader mirror** shows the exact image on the e-ink screen, sent 
 
 The two devices aren't interchangeable. The X4 Pro has a different chip, different screen wiring, and a screen controller that varies by production batch, so each one needs its own firmware.
 
-> **X4 Pro status: working on hardware**, tested on one unit (SSD1677 screen). Other production batches use different screen controllers and haven't been confirmed yet. Touch support is new: run the touch test once (Home key → Touch test). If you try a different batch or touch misbehaves, please open an issue.
+> **X4 Pro status: working on hardware**, tested on one unit (UC8279 screen) including touch. Units with the SSD1677 or UC8179 screen haven't been confirmed yet. Run the touch test once (Menu → Touch test). If you try a different batch or touch misbehaves, please open an issue.
 
 ## Quick start (X4 Pro, macOS)
 

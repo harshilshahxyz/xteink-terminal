@@ -142,7 +142,7 @@ int main() {
     assert(todos[1].done && todosRev == rev0 + 1 && todosJson.indexOf("\"Call mom at 6\",\"d\":true") >= 0);
     assert(Preferences::store()["todos"] == std::string(todosJson.c_str()));  // saved
     tapHit(HIT_TODO, 1); assert(!todos[1].done);
-    tapAt(400, 470); assert(!todos[0].done && !todos[1].done);  // empty space: nothing
+    tapAt(400, 330); assert(!todos[0].done && !todos[1].done && mode == TODO);  // empty space: nothing
     dump("13-touch-tasks");
 
     // Swipe left from Tasks -> Timer presets; tap 25 min.
@@ -179,12 +179,44 @@ int main() {
     for (int i = 0; i < 8; i++) swipe(400, 400, 400, 150);
     assert(scrollBack == 0);
 
+    // Arrows in the tab bar scroll the same way.
+    render(); assert(navVisible());
+    tapHit(HIT_SCROLL, 0); assert(scrollBack == lastPageLines - 1);
+    dump("17b-answer-arrows");
+    tapHit(HIT_SCROLL, 1); assert(scrollBack == 0);
+    render(); for (uint8_t i = 0; i < hitCount; i++) assert(!(hits[i].kind == HIT_SCROLL && hits[i].arg == 1));  // at the end: down disabled
+
     // Home key -> menu -> Tasks.
     InputManager::home = true; handleTouch();
     assert(mode == MENU && modeBeforeMenu == ANSWER);
     dump("18-menu");
-    tapHit(HIT_MENU, MI_TASKS); assert(mode == TODO);
+    uint8_t sizeBefore = style.size;
+    tapHit(HIT_MENU, MI_SIZE); assert(style.size == (sizeBefore + 1) % SIZE_COUNT && mode == MENU);
+    style.size = sizeBefore; saveStyle();
+    tapHit(HIT_NAV, 3); assert(mode == ANSWER);           // Menu tab toggles it closed
+    tapHit(HIT_NAV, 3); assert(mode == MENU);
+    tapHit(HIT_NAV, 1); assert(mode == TODO);             // tabs switch views
     InputManager::home = true; handleTouch(); InputManager::home = true; handleTouch(); assert(mode == TODO);
+
+    // Tab bar: Notes / Tasks / Timer, with the timer countdown on its tab.
+    tapHit(HIT_NAV, 0); assert(mode == NOTES);
+    tapHit(HIT_NAV, 2); assert(mode == TIMER && !timer.active);
+    tapHit(HIT_TIMER_PRESET, 15); assert(timer.running);
+    tapHit(HIT_NAV, 1); assert(mode == TODO && timer.running);
+    render(); assert(lastNavTimerMin == 15);
+    fakeMs += 61000; loop(); assert(lastNavTimerMin == 14);  // minute ticked: the tab was redrawn
+    dump("18b-tasks-with-timer-tab");
+    post(handleTimer, R"({"action":"cancel"})");
+
+    // Hiding the tab bar brings Notes/Tasks/Timer back into the menu.
+    post(handleStyle, R"({"nav":false})"); assert(!style.nav);
+    openMenu(); render();
+    { bool found = false; for (uint8_t i = 0; i < hitCount; i++) found |= hits[i].kind == HIT_MENU && hits[i].arg == MI_TASKS; assert(found); }
+    closeMenu();
+    post(handleStyle, R"({"nav":true})");
+
+    // Empty notes show a hint instead of a blank page.
+    { String saved = notes; notes = ""; mode = NOTES; dump("18c-notes-empty"); notes = saved; mode = TODO; }
 
     // Touch test: a digitizer mounted upside down in both axes is calibrated by one tap.
     post(handleTouchPost, R"({"test":true})");
@@ -197,7 +229,10 @@ int main() {
     tapAt(W - 1 - 640, H - 1 - 200);
     dump("20-touch-test-dots");
     assert(Preferences::store()["tflipx"] == "1");
-    swipe(700, 240, 100, 240); assert(mode == TODO);  // swipe finishes the test
+    tapHit(HIT_TEST_DONE, -1); assert(mode == TODO);  // Done button
+    // Cancel works before calibration, even with the panel upside down.
+    post(handleTouchPost, R"({"test":true})"); render();
+    tapAt(400, H - 1 - (H - MARGIN_Y - 26)); assert(mode == TODO);
     touchCfg.flipX = touchCfg.flipY = false;
 
     // Tap to wake: the INT line is armed along with the power button.
