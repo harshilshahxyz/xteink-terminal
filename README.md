@@ -30,7 +30,7 @@ The reader joins your Wi-Fi and serves a control page at **http://x4pro.local**.
 | **Timer** | A countdown in big digits with a progress bar. It runs on the reader, so it keeps going after you close the page. |
 | **Frontlight** | Brightness and warm/cool color from the reader (Menu → Light, or hold the Home key) or a slider on the page. Fine steps at the dim end for night reading. |
 | **Touchscreen** | A tab bar along the bottom of the reader (Notes, Tasks, Timer, Menu). Tap tasks to check them off, start a timer with a tap, scroll long answers with the arrows. No laptop needed. |
-| **Python** | Write Python in the browser and run it. The code and its output appear on the reader like a terminal. |
+| **Python** | Write Python in the browser and run it, with auto-indent and indent guides. The code and its output appear on the reader like a terminal, indentation intact. |
 | **Ask Claude or any model** | Answers stream onto the reader, with web search for current info like weather and news. Use Claude directly, or any model through OpenRouter. Your own API key, called from your browser. |
 | **Clock & battery** | A status bar with the date, time and charge. A hardware clock keeps time while the reader is off. |
 | **Power off** | Your list stays on screen with no power, because that's how e-ink works. Press the power button to wake it. |

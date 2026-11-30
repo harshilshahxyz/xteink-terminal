@@ -22,7 +22,7 @@ The X4 Pro is a different device from the original X4: it uses an ESP32-S3 inste
 - **Tasks:** a to-do checklist. Open tasks are listed first and finished ones are crossed out. It's also saved on the reader.
 - **Claude answers:** streamed onto the screen as they're written. They don't overwrite your notes.
 - **Timer:** a countdown in large digits with a progress bar and the time it ends. It runs on the reader, so it keeps going after you close the browser.
-- **Python output:** code and its output in a terminal-style monospace view.
+- **Python output:** code and its output in a terminal-style monospace view. Indentation is kept: dotted guides mark each level, and a long line wraps under a ↳ hook instead of jumping to the left edge.
 - **Power off:** the current page stays on screen with an "Off" footer. E-ink needs no power to hold an image, so your to-do list stays readable while the reader sleeps. It also turns itself off at 3% battery.
 - **Text styles:** Sans, Serif or Mono (JetBrains Mono) in five sizes, plus Center (sign mode) and Invert. Settings are remembered.
 - **Frontlight:** brightness and warmth (cool white to warm), from **Menu → Light** on the reader, the **Light** panel on the page, or by holding the Home key to switch it on or off. Remembered across restarts, and always switched off when the reader turns off.
@@ -32,7 +32,7 @@ The X4 Pro is a different device from the original X4: it uses an ESP32-S3 inste
 - **Notes** tab: type and it streams to the reader.
 - **Tasks** tab: add, check off, edit, drag to reorder, and clear completed tasks.
 - **Timer** tab: presets (5, 15, 25, 50 min) or a custom length, an optional label, and pause, +1 min and cancel.
-- **Python** tab: write Python and run it. It runs in your browser (Pyodide, downloaded on the first run, so it needs internet), and the code and output appear on the reader.
+- **Python** tab: write Python and run it. The editor indents like a code editor: Enter keeps the indentation (one level in after a colon, one out after `return`), Tab and Shift+Tab move whole selected lines, Backspace removes a level, and guides show each level. It runs in your browser (Pyodide, downloaded on the first run, so it needs internet), and the code and output appear on the reader.
 - **Reader mirror:** the sidebar shows the exact image on the e-ink screen, sent by the reader itself.
 - **Ask** tab: ask Claude, or any model on OpenRouter, optionally with web search and with your notes and tasks as context. It uses your own API key, called straight from your browser, so the reader never sees it.
 - **Display** and **Device** panels: fonts and sizes, battery, Wi-Fi signal, screen controller, full refresh, reset Wi-Fi, turn off, tap to wake and the touch test.

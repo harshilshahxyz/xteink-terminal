@@ -715,6 +715,116 @@ void drawWaiting() {
     }
 }
 
+// Python on the reader. Code keeps its indentation: a long line wraps with a
+// hanging indent and a hook in front, so it can't be mistaken for a new
+// statement, and dotted guides mark each 4-space level under the prompts.
+struct CodeLine {
+    String s;
+    bool cont;       // continues the line above
+    uint8_t prompt;  // 4 for ">>> " / "... " lines, else 0
+    uint8_t levels;  // indent levels to draw guides for
+    uint8_t hang;    // columns of hanging indent on a continuation
+};
+
+String spaces(uint16_t n) {
+    String s;
+    s.reserve(n);
+    while (n--) s += ' ';
+    return s;
+}
+
+uint8_t wrapCode(const String& src, uint16_t cols, CodeLine* out, uint8_t maxLines, uint8_t skipEnd = 0,
+                 uint8_t* total = nullptr) {
+    const uint8_t CAP = 80;
+    static CodeLine buf[CAP];
+    uint8_t count = 0;
+    auto push = [&](const CodeLine& cl) {
+        if (count < CAP) {
+            buf[count++] = cl;
+        } else {
+            for (uint8_t i = 1; i < CAP; i++) buf[i - 1] = buf[i];
+            buf[CAP - 1] = cl;
+        }
+    };
+    if (cols < 24) cols = 24;
+    int start = 0;
+    while (true) {
+        int nl = src.indexOf('\n', start);
+        const String raw = src.substring(start, nl < 0 ? src.length() : nl);
+        const uint8_t prompt = (raw.startsWith(">>> ") || raw.startsWith("... ")) ? 4 : 0;
+        // Tabs become spaces to the next multiple of 4, counted from where the code
+        // starts (after the prompt); the font has no tab.
+        String line = raw.substring(0, prompt);
+        for (size_t k = prompt; k < raw.length(); k++) {
+            if (raw[k] == '\t') {
+                do line += ' '; while ((line.length() - prompt) % 4);
+            } else if (raw[k] != '\r') {
+                line += raw[k];
+            }
+        }
+        uint16_t lead = 0;
+        while (prompt + lead < line.length() && line[prompt + lead] == ' ') lead++;
+        const uint8_t levels = prompt ? min<int>(lead / 4, 12) : 0;
+        uint16_t hang = prompt + lead + 2;
+        if (hang > cols / 2) hang = prompt + 2;  // deep code: keep room for the text itself
+
+        String rest = line;
+        bool cont = false;
+        uint16_t width = cols;
+        while (true) {
+            if (rest.length() <= width) {
+                push({cont ? spaces(hang) + rest : rest, cont, prompt, levels, (uint8_t)hang});
+                break;
+            }
+            // Break at a space near the end if there is one, else mid-word.
+            int cut = width;
+            for (int k = width; k > (int)width - 16 && k > 0; k--) {
+                if (rest[k] == ' ') {
+                    cut = k;
+                    break;
+                }
+            }
+            push({cont ? spaces(hang) + rest.substring(0, cut) : rest.substring(0, cut), cont, prompt, levels,
+                  (uint8_t)hang});
+            rest = rest.substring(cut);
+            while (rest.length() && rest[0] == ' ') rest = rest.substring(1);
+            if (!rest.length()) break;
+            cont = true;
+            width = cols - hang;
+        }
+        if (nl < 0) break;
+        start = nl + 1;
+    }
+    if (total) *total = count;
+    int firstI = (int)count - (int)maxLines - (int)skipEnd;
+    uint8_t first = (uint8_t)max(0, firstI);
+    uint8_t n = min<int>(count - first, maxLines);
+    for (uint8_t k = 0; k < n; k++) out[k] = buf[first + k];
+    return n;
+}
+
+void drawCodeMarks(const CodeLine& cl, int16_t lineTop, int16_t lineH, int16_t charW) {
+    // Dotted guide at the start of each indent level, so levels line up across lines.
+    for (uint8_t k = 0; k < cl.levels; k++) {
+        const int16_t x = MARGIN_X + (cl.prompt + 4 * k) * charW + 1;
+        for (int16_t y = lineTop; y < lineTop + lineH; y += 3) canvas.drawPixel(x, y, ink());
+    }
+    if (!cl.cont) return;
+    // A hook in the two columns before the wrapped text.
+    const int16_t x0 = MARGIN_X + (cl.hang - 2) * charW + charW / 3;
+    const int16_t x1 = MARGIN_X + cl.hang * charW - charW / 4;
+    const int16_t mid = lineTop + lineH / 2;
+    const int16_t up = mid - lineH / 3;
+    for (int8_t t = 0; t < 2; t++) {
+        canvas.drawFastVLine(x0 + t, up, mid - up + 1, ink());
+        canvas.drawFastHLine(x0, mid + t, x1 - x0, ink());
+    }
+    canvas.drawLine(x1 - 4, mid - 4, x1, mid, ink());
+    canvas.drawLine(x1 - 4, mid + 5, x1, mid + 1, ink());
+    canvas.drawLine(x1 - 5, mid - 4, x1 - 1, mid, ink());
+    canvas.drawLine(x1 - 5, mid + 5, x1 - 1, mid + 1, ink());
+}
+
 void drawText(const String& body) {
     canvas.setTextColor(ink());
     canvas.setTextWrap(false);
@@ -730,12 +840,22 @@ void drawText(const String& body) {
     const uint8_t MAX_LINES = 24;
     const uint8_t maxLines = (uint8_t)max<int>(1, min<int>((contentBottom() - top0) / lineH, MAX_LINES));
     static String lines[MAX_LINES];
+    static CodeLine code[MAX_LINES];
     uint8_t total = 0;
-    uint8_t n = wrapText(body, W - 2 * MARGIN_X, lines, maxLines, true, scrollBack, &total);
+    const int16_t charW = f->glyph['M' - f->first].xAdvance;
+    const uint16_t cols = (W - 2 * MARGIN_X - 16) / charW;  // 16: room for the scroll bar
+    auto wrap = [&]() -> uint8_t {
+        uint8_t t = 0, k;
+        if (mono) k = wrapCode(body, cols, code, maxLines, scrollBack, &t);
+        else k = wrapText(body, W - 2 * MARGIN_X, lines, maxLines, true, scrollBack, &t);
+        total = t;
+        return k;
+    };
+    uint8_t n = wrap();
     const uint8_t maxBack = total > maxLines ? total - maxLines : 0;
     if (scrollBack > maxBack) {
         scrollBack = maxBack;
-        n = wrapText(body, W - 2 * MARGIN_X, lines, maxLines, true, scrollBack, &total);
+        n = wrap();
     }
     lastTotalLines = total;
     lastPageLines = maxLines;
@@ -747,6 +867,12 @@ void drawText(const String& body) {
 
     int16_t caretX = MARGIN_X, caretY = top;
     for (uint8_t i = 0; i < n; i++) {
+        if (mono) {
+            canvas.setCursor(MARGIN_X, top + i * lineH + ascent);
+            canvas.print(code[i].s);
+            drawCodeMarks(code[i], top + i * lineH, lineH, charW);
+            continue;
+        }
         int16_t wpx = textWidth(lines[i]);
         int16_t x = center ? (W - wpx) / 2 : MARGIN_X;
         canvas.setCursor(x, top + i * lineH + ascent);

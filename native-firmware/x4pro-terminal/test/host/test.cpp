@@ -93,6 +93,34 @@ int main() {
     assert(mode == ANSWER && answerMono);
     dump("8-python");
 
+    // Python indentation on the reader: kept, wrapped with a hanging indent, guides per level.
+    {
+        CodeLine cl[24]; uint8_t tot = 0;
+        uint8_t n = wrapCode(">>> def f(x):\n...     if x:\n... \t\treturn x\n7", 40, cl, 24, 0, &tot);
+        assert(n == 4 && tot == 4);
+        assert(cl[1].s == "...     if x:" && cl[1].prompt == 4 && cl[1].levels == 1);
+        assert(cl[2].s == "...         return x" && cl[2].levels == 2);  // tabs after the prompt become a two-level indent
+        assert(cl[3].prompt == 0 && cl[3].levels == 0);
+        n = wrapCode("...         result = compute_something(alpha, beta, gamma, delta)", 40, cl, 24, 0, &tot);
+        assert(n == 2 && !cl[0].cont && cl[1].cont);
+        assert(cl[0].s.startsWith("...         result") && cl[0].s.length() <= 40);
+        assert(cl[1].s.startsWith(spaces(cl[1].hang)) && cl[1].hang == 14 && cl[1].s.length() <= 40);
+    }
+    post(handleStyle, R"({"font":"sans","size":"m","center":false})");
+    server.args.clear(); server.args["plain"] =
+        ">>> def two_sum(nums: list[int], target: int) -> list[int]:\n"
+        "...     seen = {}  # value -> index\n"
+        "...     for i, num in enumerate(nums):\n"
+        "...         complement = target - num\n"
+        "...         if complement in seen and seen[complement] != i and complement is not None:\n"
+        "...             return [seen[complement], i]\n"
+        "...         seen[num] = i\n"
+        "...     return []\n"
+        ">>> print(two_sum([2, 7, 11, 15], 9))\n"
+        "[0, 1]";
+    server.args["mono"] = "1"; server.args["save"] = "0"; handleTextPost();
+    dump("8b-python-indent");
+
     // Timer: start, tick, pause, finish.
     fakeMs = 1000000;
     post(handleTimer, R"({"action":"start","seconds":1500,"label":"Focus"})");

@@ -117,8 +117,13 @@ kbd{font:12px var(--mono);opacity:.6;margin-left:8px}
 .timer-ctl{display:flex;gap:8px;margin-top:26px}
 
 /* Python */
-.code{flex:none;min-height:190px;font:16px/1.55 var(--mono);border:1px solid var(--line);padding:14px 16px;tab-size:4;outline:0}
+.code-wrap{position:relative;flex:none}
+.code{display:block;position:relative;z-index:1;width:100%;min-height:190px;font:16px/1.55 var(--mono);border:1px solid var(--line);padding:14px 16px;tab-size:4;outline:0;background:transparent;white-space:pre;overflow:auto;resize:vertical}
 .code:focus{border-color:var(--strong)}
+/* Indent guides: a copy of the code behind the editor, with each 4-space level marked */
+.guides{position:absolute;inset:0;margin:0;font:16px/1.55 var(--mono);border:1px solid transparent;padding:14px 16px;white-space:pre;overflow:hidden;color:transparent;pointer-events:none;tab-size:4}
+.guides i{font-style:normal;box-shadow:inset 1px 0 0 var(--strong)}
+.code,.guides,.out{font-variant-ligatures:none;font-feature-settings:"liga" 0,"calt" 0}
 .out{flex:1;margin:0;padding:14px 0 0;font:15px/1.55 var(--mono);white-space:pre-wrap;color:var(--ink);overflow:auto}
 .out:empty::before{content:"Output appears here and on the reader.";color:var(--faint)}
 .out .err{color:var(--bad)}
@@ -257,7 +262,7 @@ details[open] summary svg{transform:rotate(180deg)}
   </section>
 
   <section id="v-python" class="pane hidden">
-   <textarea id="code" class="code" spellcheck="false" placeholder="print('hello from the e-ink screen')"></textarea>
+   <div class="code-wrap"><pre class="guides" id="codeGuides" aria-hidden="true"></pre><textarea id="code" class="code" wrap="off" spellcheck="false" autocapitalize="off" autocorrect="off" placeholder="print('hello from the e-ink screen')"></textarea></div>
    <div class="ask-row">
     <span class="note" id="pyStatus">Python runs in this browser. The first run downloads it (about 10 MB, needs internet).</span>
     <span class="grow"></span>
@@ -711,11 +716,68 @@ setInterval(()=>{if(tState&&tState.active&&tState.running)paintTimer();if(tState
 // ---------- Python (Pyodide in this browser; output mirrored to the reader) ----------
 const code=$('#code'),pyOut=$('#pyOut');let py=null,pyLoading=null,pyLast='';
 code.value=ls.get('x4code')||"# Runs in your browser, shows on the reader\nfor i in range(1, 6):\n    print(i, '*' * i)";
-code.addEventListener('input',()=>ls.set('x4code',code.value));
+// Editing that understands Python indentation (4 spaces per level).
+const guides=$('#codeGuides');
+function expandTabs(s,n){return s.split('\n').map(l=>{let o='';for(const ch of l)o+=ch==='\t'?' '.repeat(n-o.length%n):ch;return o}).join('\n')}
+function paintGuides(){
+ guides.innerHTML=code.value.split('\n').map(l=>{const lv=Math.floor(l.match(/^ */)[0].length/4);return '<i>    </i>'.repeat(lv)+esc(l.slice(lv*4))}).join('\n')+'\n ';
+ guides.scrollTop=code.scrollTop;guides.scrollLeft=code.scrollLeft;
+}
+const lineStart=p=>code.value.lastIndexOf('\n',p-1)+1;
+// Replace the selection, keeping the browser's undo history where it can.
+function edit(t){
+ const ok=t?document.execCommand('insertText',false,t):document.execCommand('delete');
+ if(!ok){code.setRangeText(t,code.selectionStart,code.selectionEnd,'end');code.dispatchEvent(new Event('input'))}
+}
+function shiftLines(dir){
+ const v=code.value,a=code.selectionStart,b=code.selectionEnd,s=lineStart(a);
+ let e=b;if(e>a&&v[e-1]==='\n')e--;
+ const nl=v.indexOf('\n',e),end=nl<0?v.length:nl;
+ const rows=v.slice(s,end).split('\n');let first=0,total=0;
+ const out=rows.map((l,i)=>{
+  if(dir>0){if(!l.trim()&&rows.length>1)return l;if(!i)first=4;total+=4;return '    '+l}
+  const n=Math.min(4,l.match(/^ */)[0].length);if(!i)first=-n;total-=n;return l.slice(n)});
+ code.selectionStart=s;code.selectionEnd=end;edit(out.join('\n'));
+ code.selectionStart=Math.max(s,a+first);code.selectionEnd=Math.max(s,b+total);
+}
+code.addEventListener('input',()=>{ls.set('x4code',code.value);paintGuides()});
+code.addEventListener('scroll',()=>{guides.scrollTop=code.scrollTop;guides.scrollLeft=code.scrollLeft});
+code.addEventListener('paste',e=>{const t=e.clipboardData&&e.clipboardData.getData('text');if(t&&t.includes('\t')){e.preventDefault();edit(expandTabs(t,4))}});
 code.addEventListener('keydown',e=>{
  if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();runPy();return}
- if(e.key==='Tab'){e.preventDefault();const a=code.selectionStart,b=code.selectionEnd;code.value=code.value.slice(0,a)+'    '+code.value.slice(b);code.selectionStart=code.selectionEnd=a+4}
+ if(e.isComposing||e.altKey)return;
+ const v=code.value,a=code.selectionStart,b=code.selectionEnd;
+ if(e.key==='Tab'){
+  e.preventDefault();
+  if(e.shiftKey||v.slice(a,b).includes('\n')){shiftLines(e.shiftKey?-1:1);return}
+  edit(' '.repeat(4-(a-lineStart(a))%4));return;
+ }
+ if(e.key==='Enter'&&!e.shiftKey){
+  // Keep the indentation, go one level in after a colon, and one out after return/pass/etc.
+  e.preventDefault();
+  const before=v.slice(lineStart(a),a);let ind=before.match(/^ */)[0].length;
+  if(before.replace(/#.*$/,'').trimEnd().endsWith(':'))ind+=4;
+  else if(/^\s*(return|pass|break|continue|raise)\b/.test(before))ind=Math.max(0,ind-4);
+  edit('\n'+' '.repeat(ind));return;
+ }
+ if(e.key==='Backspace'&&a===b){
+  // In the indentation, Backspace removes a whole level.
+  const before=v.slice(lineStart(a),a);
+  if(before.length>1&&/^ +$/.test(before)){e.preventDefault();code.selectionStart=a-((before.length-1)%4+1);edit('')}
+ }
 });
+paintGuides();
+// Like the Python prompt: >>> starts each top-level statement, ... continues one.
+function echoCode(src){
+ let depth=0,cont=false,deco=false;
+ return expandTabs(src.replace(/\s+$/,''),4).split('\n').map((l,i)=>{
+  const t=l.trim();
+  const top=!i||(t&&!/^\s/.test(l)&&depth<=0&&!cont&&!deco&&!/^(else|elif|except|finally)\b|^[)\]}]/.test(t));
+  const bare=t.replace(/(["'])(?:\\.|(?!\1).)*\1/g,'').replace(/#.*$/,'');
+  for(const c of bare){if('([{'.includes(c))depth++;else if(')]}'.includes(c))depth--}
+  cont=/\\$/.test(bare);if(t)deco=!/^\s/.test(l)&&t[0]==='@';
+  return (top?'>>> ':'... ')+l}).join('\n');
+}
 const pushPy=channel(t=>api('/text?save=0&mono=1',{method:'POST',headers:{'Content-Type':'text/plain'},body:t.slice(-TAIL)}));
 function loadPy(){
  if(pyLoading)return pyLoading;
@@ -732,7 +794,7 @@ function loadPy(){
 async function runPy(){
  const src=code.value;if(!src.trim())return;
  $('#pyRun').disabled=true;pyOut.textContent='';
- const echo=src.replace(/\s+$/,'').split('\n').map((l,i)=>(i?'... ':'>>> ')+l).join('\n');
+ const echo=echoCode(src);
  let out='';
  try{
   await loadPy();
@@ -746,7 +808,7 @@ async function runPy(){
   const msg=String(e.message||e).trim().split('\n').slice(-3).join('\n');
   out+=msg+'\n';pyOut.innerHTML='';pyOut.append(out.slice(0,-msg.length-1));const sp=document.createElement('span');sp.className='err';sp.textContent=msg;pyOut.append(sp);
  }
- pyLast=echo+'\n'+(out||'(no output)\n');
+ pyLast=echo+'\n'+(out?expandTabs(out,8):'(no output)\n');
  pushPy(pyLast);
  $('#pyRun').disabled=false;
 }
