@@ -7,7 +7,7 @@
 Turn an Xteink e-reader into a small Wi-Fi e-ink screen for your desk. From any browser you can type notes, keep a to-do list, run a timer, ask Claude (or any model via OpenRouter) or run Python, and it all shows up on the reader. You can also mirror a terminal window from your computer.
 
 <p align="center">
-  <img src="docs/media/hero.jpg" width="640" alt="Typing on a MacBook in the browser; the words WE OUT HERE appear on the X4 Pro e-ink screen beside it">
+  <img src="docs/media/hero.gif" width="640" alt="The X4 Pro screen, rendered by the real firmware: a note typed letter by letter, a sign that says In a meeting, a task getting checked off, a Focus timer counting down, and Python output">
 </p>
 
 <table>

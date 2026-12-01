@@ -2,7 +2,7 @@
 
 Images used in the main README:
 
-- `hero.jpg`: the typing page on a MacBook with the X4 Pro beside it
+- `hero.gif`: the reader's screens (typing, sign, tasks, timer, Python), rendered from the real firmware by `make-hero.sh`
 - `demo-weather.gif`: Ask Claude with web search
 - `demo-christmas.gif`: Ask Claude using today's date
 
