@@ -382,14 +382,23 @@ $('#theme').onclick=()=>{
 };
 
 // ---------- Reader mirror: the exact frame the reader drew ----------
-const mirror=$('#mirror');let mirrorTimers=[];
+// The reader's web server answers one request at a time, and the mirror is a
+// 48 KB download. So the mirror never runs while text is being sent: a send
+// cancels any download in progress, and the mirror waits until typing pauses.
+const mirror=$('#mirror');let mirrorTimers=[],mirrorCtl=null,sending=0,lastSend=0;
+function stopMirror(){if(mirrorCtl){mirrorCtl.abort();mirrorCtl=null}}
 function loadMirror(){
- const img=new Image();
- img.onload=()=>{mirror.src=img.src;$('#mirrorWait').classList.add('hidden')};
- img.src='/screen.bmp?t='+Date.now();
+ if(sending)return;  // the send will schedule a fresh look when it finishes
+ stopMirror();
+ const ctl=mirrorCtl=new AbortController();
+ fetch('/screen.bmp?t='+Date.now(),{signal:ctl.signal,cache:'no-store'})
+  .then(r=>r.ok?r.blob():Promise.reject())
+  .then(b=>{const old=mirror.src;mirror.src=URL.createObjectURL(b);if(old.startsWith('blob:'))URL.revokeObjectURL(old);$('#mirrorWait').classList.add('hidden')})
+  .catch(()=>{})
+  .finally(()=>{if(mirrorCtl===ctl)mirrorCtl=null});
 }
-// E-ink takes a moment: look once soon, and again after a refresh would finish.
-function refreshMirror(){mirrorTimers.forEach(clearTimeout);mirrorTimers=[setTimeout(loadMirror,450),setTimeout(loadMirror,2000)]}
+// Look once typing pauses, and again after a full e-ink refresh would finish.
+function refreshMirror(){mirrorTimers.forEach(clearTimeout);mirrorTimers=[setTimeout(loadMirror,700),setTimeout(loadMirror,2200)]}
 
 // One request in flight per channel; whatever is newest when it returns goes next.
 function channel(send){
@@ -397,7 +406,9 @@ function channel(send){
  const pump=async()=>{
   if(pending===undefined)return;
   const v=pending;pending=undefined;inflight=true;status('Syncing','busy');
+  sending++;lastSend=Date.now();stopMirror();
   try{await send(v);status('Connected','ok');refreshMirror()}catch(e){status('Offline','bad')}
+  sending--;lastSend=Date.now();
   inflight=false;if(pending!==undefined)pump();
  };
  return v=>{pending=v;if(!inflight)pump()};
@@ -829,6 +840,7 @@ $('#pyClear').onclick=()=>{pyOut.textContent='';pyLast='';code.focus()};
  loadMirror();
  setInterval(loadMirror,30000);
  // Poll often enough that taps on the reader show up here within a few seconds.
- setInterval(()=>{if(!document.hidden)refreshStatus()},3000);
+ // Skip it while you're typing, so it never delays a send.
+ setInterval(()=>{if(!document.hidden&&!sending&&Date.now()-lastSend>2000)refreshStatus()},3000);
 })();
 </script></body></html>)HTML";
