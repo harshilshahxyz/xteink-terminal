@@ -21,6 +21,9 @@ The X4 Pro is a different device from the original X4: it uses an ESP32-S3 inste
 - **Notes:** whatever you type on the page, saved on the reader, so it comes back after a restart.
 - **Tasks:** a to-do checklist. Open tasks are listed first and finished ones are crossed out. It's also saved on the reader.
 - **Claude answers:** streamed onto the screen as they're written. They don't overwrite your notes.
+- **Live captions:** speech as it's said, with an optional translation under each line in italics, newest at the bottom like subtitles. Sent by a laptop script ([pocket-ai `tools/captions`](https://github.com/harshilshahxyz/pocket-ai/tree/main/tools/captions): speech-to-text and translation run offline on the Mac) or by a phone over Bluetooth.
+- **Accented letters:** á é í ó ú ñ ü ç à è ê ö å ø ¿ ¡ and the rest of Western European Latin-1 show properly in notes, tasks, answers and captions. (ß, æ and þ are spelled out as ss, ae and th; the terminal view stays ASCII.)
+- **Bluetooth:** a phone can send text and captions to the reader over Bluetooth Low Energy. Turn it on under **Device → Bluetooth**, then use the [Bluetooth test page](https://harshilshahxyz.github.io/xteink-terminal/ble.html) in Chrome or Edge (it can also caption from the phone's mic).
 - **Timer:** a countdown in large digits with a progress bar and the time it ends. It runs on the reader, so it keeps going after you close the browser.
 - **Python output:** code and its output in a terminal-style monospace view. Indentation is kept: dotted guides mark each level, and a long line wraps under a ↳ hook instead of jumping to the left edge.
 - **Power off:** the current page stays on screen with an "Off" footer. E-ink needs no power to hold an image, so your to-do list stays readable while the reader sleeps. It also turns itself off at 3% battery.
@@ -35,7 +38,7 @@ The X4 Pro is a different device from the original X4: it uses an ESP32-S3 inste
 - **Python** tab: write Python and run it. The editor indents like a code editor: Enter keeps the indentation (one level in after a colon, one out after `return`), Tab and Shift+Tab move whole selected lines, Backspace removes a level, and guides show each level. It runs in your browser (Pyodide, downloaded on the first run, so it needs internet), and the code and output appear on the reader.
 - **Reader mirror:** the sidebar shows the exact image on the e-ink screen, sent by the reader itself.
 - **Ask** tab: ask Claude, or any model on OpenRouter, optionally with web search and with your notes and tasks as context. It uses your own API key, called straight from your browser, so the reader never sees it.
-- **Display** and **Device** panels: fonts and sizes, battery, Wi-Fi signal, screen controller, full refresh, reset Wi-Fi, turn off, tap to wake and the touch test.
+- **Display** and **Device** panels: fonts and sizes, battery, Wi-Fi signal, screen controller, full refresh, reset Wi-Fi, turn off, tap to wake, the touch test and Bluetooth.
 
 The page sets the reader's clock and time zone every time you open it, and the reader also syncs from the internet (NTP).
 
@@ -67,6 +70,8 @@ Everything is on screen: a tab bar along the bottom with **Notes**, **Tasks**, *
   <img src="../../docs/media/screens/timer-presets.png" width="260" alt="Timer presets: 5, 15, 25 and 50 minute buttons">
   <img src="../../docs/media/screens/timer.png" width="260" alt="Running timer with Pause, +1 min and Cancel buttons">
   <img src="../../docs/media/screens/menu.png" width="260" alt="Menu: light, text size, full refresh, show address, touch test, turn off">
+  <img src="../../docs/media/screens/captions.png" width="260" alt="Live captions: English lines, each followed by its Spanish translation in italics behind a rule">
+  <img src="../../docs/media/screens/accents.png" width="260" alt="Notes in Spanish, French, German and Danish with accented letters">
   <img src="../../docs/media/screens/light.png" width="260" alt="Light screen with brightness and warmth sliders">
 </p>
 
@@ -177,15 +182,16 @@ native-firmware/x4pro-terminal/test/host/run.sh
 | Method | Path | Body | Effect |
 |---|---|---|---|
 | GET | `/` | | The control page |
-| GET | `/status` | | JSON with the battery, time, mode, style, IP, signal, screen controller and touch settings. `rev` and `todosRev` go up when something changes on the reader, so the page knows to refresh. |
+| GET | `/status` | | JSON with the battery, time, mode, style, IP, signal, screen controller, touch and Bluetooth settings, and what this build can show (`accents`, `captions`). `rev` and `todosRev` go up when something changes on the reader, so the page knows to refresh. |
 | POST | `/text` | plain text | Sets Notes, saved on the reader, and shows them |
-| POST | `/text?save=0` | plain text | Shows the text once without saving it (used for Claude answers). Add `&mono=1` for monospace (used for Python). |
+| POST | `/text?save=0` | plain text | Shows the text once without saving it (used for Claude answers). Add `&mono=1` for monospace (used for Python), or `&captions=1` for live captions: each line is a line of speech, a line starting `> ` is its translation, a blank line separates them. |
 | GET | `/text` | | The saved notes |
 | POST | `/todos` | `[{"t":"Buy milk","d":false}]` | Replaces the task list (up to 40 tasks), saves it and shows it. Add `?show=0` to save without switching the view. |
 | GET | `/todos` | | The saved task list |
 | POST | `/view` | `{"view":"notes"\|"todo"\|"timer"\|"info"\|"touch"}` | Switches what the reader shows (`touch` opens the touch test) |
 | POST | `/light` | `{"on":true,"brightness":40,"warmth":60}` (any subset) | Frontlight. Brightness 1 to 100, warmth 0 (cool) to 100 (warm). Setting a brightness turns it on. Saved. |
 | POST | `/touch` | `{"wake":true}` or `{"test":true}` | Tap-to-wake setting (saved), or open the touch test |
+| POST | `/ble` | `{"on":true}` | Bluetooth text link on or off (saved). Turning it off stops advertising at once; the radio is released at the next restart. |
 | POST | `/style` | `{"font":"serif","size":"l","center":false,"invert":false,"statusBar":true}` | Text style. Send any subset of fields. Saved. |
 | POST | `/time` | `{"epoch":1795870000,"offset":-300,"clock24":false}` | Sets the clock and the UTC offset in minutes. The page sends this automatically. |
 | POST | `/frame` | `{"cols":56,"rows":["..."],"cursor":[x,y]}` | Terminal frame (the original bridge protocol) |
@@ -194,6 +200,17 @@ native-firmware/x4pro-terminal/test/host/run.sh
 | POST | `/refresh` | | Full refresh |
 | POST | `/power/off` | | Turns off. Press the power button to wake. |
 | GET | `/reset-wifi` | | Clears saved Wi-Fi and reboots into setup |
+
+## Bluetooth protocol
+
+Service `7a3e0001-5c1d-4b8e-9f2a-3c6d8e1f0a42` (the reader advertises as **X4 Pro Terminal**):
+
+| Characteristic | UUID | Properties | Value |
+|---|---|---|---|
+| text | `7a3e0002-5c1d-4b8e-9f2a-3c6d8e1f0a42` | write, write without response | One flags byte, then UTF-8. Flags: `0x01` start, `0x02` end, `0x04` captions. A short message is one write with `0x03` (or `0x07` as captions); a long one is `0x01` + part, `0x00` + part..., `0x02` + last part. The finished text is shown like `POST /text?save=0`. |
+| status | `7a3e0003-5c1d-4b8e-9f2a-3c6d8e1f0a42` | read, notify | `{"battery":82,"charging":false,"mode":"answer"}`, notified every 10 s while connected |
+
+The reader still joins Wi-Fi at startup; Bluetooth runs alongside it.
 
 ## Troubleshooting
 

@@ -354,6 +354,11 @@ details[open] summary svg{transform:rotate(180deg)}
      <div class="btns"><button class="btn" id="ttest">Touch test</button></div>
      <p class="note">On the reader, use the buttons along the bottom: Notes, Tasks, Timer and Menu, plus arrows when there's more to scroll. Tap a task to check it off. Swiping left, right, up or down and the Home key work as shortcuts. Tap to wake keeps the touch controller on while the reader is off, so it uses more battery.</p>
     </div>
+    <div id="bleBox" class="hidden">
+     <div class="lbl">Bluetooth</div>
+     <label class="check"><input type="checkbox" id="ble">Show text sent over Bluetooth</label>
+     <p class="note"><span id="bleState"></span>A phone can send text and live captions straight to the reader, like the Ask tab does. Try it from the <a href="https://harshilshahxyz.github.io/xteink-terminal/ble.html" target="_blank" rel="noopener">Bluetooth test page</a> in Chrome. Uses a little more battery while it's on.</p>
+    </div>
    </div>
   </details>
  </aside>
@@ -510,6 +515,7 @@ function paintLight(L){
  if(document.activeElement!==$('#lbri')){$('#lbri').value=L.brightness;$('#lbriV').textContent=L.on?L.brightness+'%':'Off'}
  if(document.activeElement!==$('#lwarm')){$('#lwarm').value=L.warmth;$('#lwarmV').textContent=warmName(L.warmth)}
 }
+$('#ble').onchange=e=>json('/ble',{on:e.target.checked}).then(r=>r.json()).then(showStatus).catch(()=>status('Offline','bad'));
 $('#twake').onchange=e=>json('/touch',{wake:e.target.checked}).then(r=>r.json()).then(showStatus).catch(()=>status('Offline','bad'));
 $('#ttest').onclick=()=>json('/touch',{test:true}).then(refreshMirror).catch(()=>status('Offline','bad'));
 confirmBtn($('#off2'),'Turn off',async()=>{try{await api('/power/off',{method:'POST'})}catch(e){}$('#off').classList.remove('hidden')});
@@ -532,6 +538,10 @@ function showStatus(s){
  const t=s.touch||{};
  $('#touchBox').classList.toggle('hidden',!t.present);
  $('#twake').checked=!!t.wake;
+ const bl=s.ble||{};
+ $('#bleBox').classList.toggle('hidden',!bl.available);
+ $('#ble').checked=!!bl.on;
+ $('#bleState').textContent=bl.on?(bl.connected?'Connected. ':'On, waiting for a phone. '):'';
  $('#host').textContent=s.host||'x4pro.local';
  $('#mirrorMode').textContent=MODE[s.mode]||s.mode||'-';
  setTimerState(s.timer);

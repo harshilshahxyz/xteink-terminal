@@ -46,11 +46,27 @@
 #include "fonts/JetBrainsMonoDigits72pt.h"  // 0-9 and ":" only, for the timer
 #include "fonts/jbm_woff2.h"
 #include <Fonts/FreeSansBold24pt7b.h>
+#include <Fonts/FreeSansOblique9pt7b.h>  // Captions: translations
+#include <Fonts/FreeSansOblique12pt7b.h>
+#include <Fonts/FreeSansOblique18pt7b.h>
+#include <Fonts/FreeSansOblique24pt7b.h>
+#include <Fonts/FreeSerifItalic9pt7b.h>
+#include <Fonts/FreeSerifItalic12pt7b.h>
+#include <Fonts/FreeSerifItalic18pt7b.h>
+#include <Fonts/FreeSerifItalic24pt7b.h>
 #include <time.h>
 #include <sys/time.h>
 #include <esp_sntp.h>
 #include <esp_sleep.h>
 #include <driver/gpio.h>
+#if __has_include(<BLEDevice.h>)  // the ESP32 core's BLE library (absent in the host test)
+#include <BLEDevice.h>
+#include <BLEServer.h>
+#include <BLE2902.h>
+#define HAVE_BLE 1
+#else
+#define HAVE_BLE 0
+#endif
 #include <BoardConfig.h>
 #include <EInkDisplay.h>
 #include <XteinkDetect.h>
@@ -97,7 +113,13 @@ const int16_t H = 480;
 
 // Draw into a 1-bit canvas, then copy it into the display framebuffer.
 // Same layout: 100 bytes per row, MSB = leftmost pixel, 1 = white.
-GFXcanvas1 canvas(W, H);
+// GFXcanvas1 plus a getter for the text color (accents are drawn in it).
+class Canvas : public GFXcanvas1 {
+ public:
+    using GFXcanvas1::GFXcanvas1;
+    uint16_t getTextColor() const { return textcolor; }
+};
+Canvas canvas(W, H);
 
 // ============================================================================
 // TYPOGRAPHY
@@ -124,6 +146,12 @@ struct Style {
 } style;
 
 const GFXfont* styleFont() { return FONTS[style.family][min<int>(style.size, 3)]; }
+// Italic of the current family (Mono uses Sans), for translations in Captions.
+const GFXfont* const ITALICS[2][4] = {
+    {&FreeSansOblique9pt7b, &FreeSansOblique12pt7b, &FreeSansOblique18pt7b, &FreeSansOblique24pt7b},
+    {&FreeSerifItalic9pt7b, &FreeSerifItalic12pt7b, &FreeSerifItalic18pt7b, &FreeSerifItalic24pt7b},
+};
+const GFXfont* styleItalic() { return ITALICS[style.family == SERIF ? 1 : 0][min<int>(style.size, 3)]; }
 uint8_t styleScale() { return style.size >= 4 ? 2 : 1; }  // "huge" = 24pt x2
 
 const int16_t MARGIN_X = 28;
@@ -208,6 +236,7 @@ uint32_t todosRev = 0;
 String notes;   // persisted
 String answer;  // transient text (Ask Claude, Python output); not persisted
 bool answerMono = false;  // render the transient text in monospace (Python)
+bool answerCaptions = false;  // render it as live captions ("> " lines are translations)
 
 // Countdown timer. Runs on the reader, so it keeps going without a browser.
 struct Timer {
@@ -279,6 +308,9 @@ void goMode(Mode m);
 void startTouchTest();
 void openLight();
 
+bool bleEnabled = false;  // Bluetooth text link (Device panel); off by default
+volatile bool bleConnected = false;
+
 void loadState() {
     prefs.begin("x4term", true);
     style.family = min<int>(prefs.getUChar("family", SANS), 2);
@@ -295,6 +327,7 @@ void loadState() {
     touchCfg.flipX = prefs.getBool("tflipx", false);
     touchCfg.flipY = prefs.getBool("tflipy", false);
     touchCfg.wake = prefs.getBool("twake", false);
+    bleEnabled = prefs.getBool("ble", false);
     light.on = prefs.getBool("lon", false);
     light.brightness = constrain(prefs.getUChar("lbri", 30), 1, 100);
     light.warmth = min<uint8_t>(prefs.getUChar("lwarm", 50), 100);
@@ -335,6 +368,12 @@ void saveNotes() {
 void saveTodos() {
     prefs.begin("x4term", false);
     prefs.putString("todos", todosJson);
+    prefs.end();
+}
+
+void saveBle() {
+    prefs.begin("x4term", false);
+    prefs.putBool("ble", bleEnabled);
     prefs.end();
 }
 
@@ -483,7 +522,65 @@ void readBattery(bool force = false) {
 // TEXT LAYOUT
 // ============================================================================
 
-String cleanText(const String& input) {
+// Accented letters. The fonts are ASCII, so Latin-1 letters (U+00C0-U+00FF,
+// plus ¡ and ¿) are kept as one byte each (the code point), measured as their
+// base letter and drawn as that letter with the accent drawn on top. One byte
+// per letter keeps wrapping simple. Text going back out (GET /text, JSON) is
+// converted back to UTF-8 with toUtf8().
+enum Mark : uint8_t { MK_NONE, MK_ACUTE, MK_GRAVE, MK_CIRC, MK_TILDE, MK_DIAER, MK_RING, MK_CEDILLA, MK_STROKE, MK_INVERT };
+
+// Letters with no single-letter equivalent are spelled out instead.
+const char* latin1Fold(uint8_t cp) {
+    switch (cp) {
+        case 0xC6: return "AE";
+        case 0xD0: return "D";
+        case 0xD7: return "x";
+        case 0xDE: return "Th";
+        case 0xDF: return "ss";
+        case 0xE6: return "ae";
+        case 0xF0: return "d";
+        case 0xF7: return "/";
+        case 0xFE: return "th";
+        default: return nullptr;
+    }
+}
+
+// Base ASCII letter and accent for a stored byte >= 0xA0 (0 if unsupported).
+char latin1Base(uint8_t c, Mark* mark) {
+    static const char BASE[] = "AAAAAA_CEEEEIIII_NOOOOO_OUUUUY__aaaaaa_ceeeeiiii_nooooo_ouuuuy_y";
+    static const uint8_t MK[] = {
+        MK_GRAVE, MK_ACUTE, MK_CIRC, MK_TILDE, MK_DIAER, MK_RING, MK_NONE, MK_CEDILLA,  // C0-C7
+        MK_GRAVE, MK_ACUTE, MK_CIRC, MK_DIAER, MK_GRAVE, MK_ACUTE, MK_CIRC, MK_DIAER,   // C8-CF
+        MK_NONE, MK_TILDE, MK_GRAVE, MK_ACUTE, MK_CIRC, MK_TILDE, MK_DIAER, MK_NONE,    // D0-D7
+        MK_STROKE, MK_GRAVE, MK_ACUTE, MK_CIRC, MK_DIAER, MK_ACUTE, MK_NONE, MK_DIAER};  // D8-DF (FF: y diaeresis)
+    *mark = MK_NONE;
+    if (c == 0xA1) { *mark = MK_INVERT; return '!'; }
+    if (c == 0xBF) { *mark = MK_INVERT; return '?'; }
+    if (c < 0xC0) return 0;
+    const char b = BASE[c - 0xC0];
+    if (b == '_') return 0;
+    *mark = (Mark)MK[(c - 0xC0) & 0x1F];
+    return b;
+}
+
+String toUtf8(const String& s) {
+    String out;
+    out.reserve(s.length() + 8);
+    for (size_t i = 0; i < s.length(); i++) {
+        const uint8_t c = (uint8_t)s[i];
+        if (c < 0x80) {
+            out += (char)c;
+        } else {
+            out += (char)(0xC0 | (c >> 6));
+            out += (char)(0x80 | (c & 0x3F));
+        }
+    }
+    return out;
+}
+
+// `latin1`: keep accented letters (drawn by printText). The terminal view uses
+// the built-in font, whose upper half is a different code page, so it folds.
+String cleanText(const String& input, bool latin1 = true) {
     String s = input;
     s.replace("\r", "");
     s.replace("\t", "    ");
@@ -497,12 +594,29 @@ String cleanText(const String& input) {
     s.replace("\xE2\x80\xA6", "...");
     s.replace("\xE2\x80\xA2", "*");
     s.replace("\xC2\xB0", " deg");
-    // Drop any remaining non-ASCII bytes so they don't render as garbage.
+    // Keep ASCII and supported Latin-1 letters; drop anything else so it
+    // doesn't render as garbage.
     String out;
     out.reserve(s.length());
     for (size_t i = 0; i < s.length(); i++) {
         uint8_t c = (uint8_t)s[i];
-        if (c == '\n' || (c >= 0x20 && c < 0x7F)) out += (char)c;
+        if (c == '\n' || (c >= 0x20 && c < 0x7F)) {
+            out += (char)c;
+            continue;
+        }
+        // Two-byte UTF-8 for U+0080-U+00FF starts with 0xC2 or 0xC3.
+        if ((c == 0xC2 || c == 0xC3) && i + 1 < s.length() && ((uint8_t)s[i + 1] & 0xC0) == 0x80) {
+            const uint8_t cp = (uint8_t)(((c & 0x1F) << 6) | ((uint8_t)s[i + 1] & 0x3F));
+            i++;
+            Mark m;
+            if (const char* fold = latin1Fold(cp)) {
+                out += fold;
+            } else if (char base = latin1Base(cp, &m)) {
+                if (latin1) out += (char)cp;
+                else if (m != MK_INVERT) out += base;  // ¡ and ¿ just disappear
+            }
+        }
+        // Other non-ASCII bytes (and the rest of longer sequences) are dropped.
     }
     return out;
 }
@@ -523,6 +637,10 @@ int16_t textWidth(const String& s) {
     int32_t w = 0;
     for (size_t i = 0; i < s.length(); i++) {
         uint8_t c = (uint8_t)s[i];
+        if (c >= 0xA0) {
+            Mark m;
+            c = (uint8_t)latin1Base(c, &m);  // an accented letter is as wide as its base
+        }
         if (!measureFont) {
             w += 6;
         } else if (c >= measureFont->first && c <= measureFont->last) {
@@ -612,14 +730,107 @@ int16_t contentTop() { return barVisible() ? BAR_H + 14 : MARGIN_Y; }
 bool navVisible() { return touchPresent && style.nav && !sleepingRender && mode != TERMINAL && mode != TOUCHTEST; }
 int16_t contentBottom() { return navVisible() ? H - NAV_H - 12 : H - MARGIN_Y; }
 
+// Thick line for accents: `t` pixels wide, stepping sideways.
+void markLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t t, uint16_t color) {
+    for (int16_t d = 0; d < t; d++) canvas.drawLine(x0 + d, y0, x1 + d, y1, color);
+}
+
+// Draws one accented letter (a byte >= 0xA0) at the cursor and advances it.
+// The base letter comes from the font; the accent is drawn to its x-height.
+void drawAccented(uint8_t c) {
+    Mark mark;
+    const char base = latin1Base(c, &mark);
+    const GFXfont* f = measureFont;
+    if (!base || !f || (uint8_t)base < f->first || (uint8_t)base > f->last) return;
+    const uint8_t sc = measureScale;
+    const uint16_t color = canvas.getTextColor();
+    const GFXglyph& g = f->glyph[(uint8_t)base - f->first];
+    const int16_t x = canvas.getCursorX(), y = canvas.getCursorY();  // y: baseline
+    const GFXglyph& gx = f->glyph['x' - f->first];
+    const int16_t xh = max<int>(4, gx.height * sc);          // x-height in pixels
+    const int16_t left = x + g.xOffset * sc, width = max<int>(2, g.width * sc);
+    const int16_t top = y + g.yOffset * sc;                   // top of the base glyph
+    const int16_t cx = left + width / 2;
+    const int16_t t = max<int>(1, xh / 9);                    // stroke weight
+    const int16_t mw = max<int>(4, xh * 11 / 20), mh = max<int>(3, xh * 7 / 20);
+    const int16_t gap = max<int>(1, xh / 7);
+
+    if (mark == MK_INVERT) {
+        // ¡ ¿: the ! or ? glyph turned upside down, hanging from the x-height.
+        const uint8_t* bmp = f->bitmap + g.bitmapOffset;
+        const int16_t top2 = y - xh;
+        uint16_t bit = 0;
+        for (int16_t yy = 0; yy < g.height; yy++) {
+            for (int16_t xx = 0; xx < g.width; xx++, bit++) {
+                if (!(bmp[bit >> 3] & (0x80 >> (bit & 7)))) continue;
+                canvas.fillRect(left + (g.width - 1 - xx) * sc, top2 + (g.height - 1 - yy) * sc, sc, sc, color);
+            }
+        }
+        canvas.setCursor(x + g.xAdvance * sc, y);
+        return;
+    }
+
+    canvas.write((uint8_t)base);
+    const bool upper = base >= 'A' && base <= 'Z';
+    if (base == 'i' && mark != MK_NONE) {
+        // í ì î ï: drop the dot so the accent replaces it.
+        canvas.fillRect(left - 1, top, width + 2, max<int>(0, (y - xh) - top), color == 0 ? 1 : 0);
+    }
+    const int16_t bottom = (upper ? top : y - xh) - gap;  // the accent's lower edge
+    switch (mark) {
+        case MK_ACUTE: markLine(cx - mw / 4, bottom, cx + mw / 4, bottom - mh, t, color); break;
+        case MK_GRAVE: markLine(cx - mw / 4, bottom - mh, cx + mw / 4, bottom, t, color); break;
+        case MK_CIRC:
+            markLine(cx - mw / 2, bottom, cx, bottom - mh, t, color);
+            markLine(cx, bottom - mh, cx + mw / 2, bottom, t, color);
+            break;
+        case MK_TILDE: {
+            const int16_t y0 = bottom - mh / 3, y1 = bottom - mh, y2 = bottom, y3 = bottom - mh * 2 / 3;
+            markLine(cx - mw / 2, y0, cx - mw / 6, y1, t, color);
+            markLine(cx - mw / 6, y1, cx + mw / 6, y2, t, color);
+            markLine(cx + mw / 6, y2, cx + mw / 2, y3, t, color);
+            break;
+        }
+        case MK_DIAER: {
+            const int16_t d = max<int>(2, t + 1);
+            canvas.fillRect(cx - mw / 3 - d / 2, bottom - d, d, d, color);
+            canvas.fillRect(cx + mw / 3 - d / 2, bottom - d, d, d, color);
+            break;
+        }
+        case MK_RING: {
+            const int16_t r = max<int>(2, mh / 2);
+            for (int16_t k = 0; k < t; k++) canvas.drawCircle(cx, bottom - r, r - k, color);
+            break;
+        }
+        case MK_CEDILLA: {
+            const int16_t u = max<int>(2, xh / 5);
+            markLine(cx, y, cx, y + u, t, color);
+            markLine(cx, y + u, cx + u, y + u * 3 / 2, t, color);
+            markLine(cx + u, y + u * 3 / 2, cx - u / 2, y + u * 5 / 2, t, color);
+            break;
+        }
+        case MK_STROKE: markLine(left - gap, y + gap, left + width - t + gap, top - gap, t, color); break;
+        default: break;
+    }
+}
+
+// canvas.print() for text that may hold accented letters.
+void printText(const String& s) {
+    for (size_t i = 0; i < s.length(); i++) {
+        const uint8_t c = (uint8_t)s[i];
+        if (c >= 0xA0) drawAccented(c);
+        else canvas.write(c);
+    }
+}
+
 void drawCentered(const String& s, int16_t y) {
     canvas.setCursor(max<int>(MARGIN_X, (W - textWidth(s)) / 2), y);
-    canvas.print(s);
+    printText(s);
 }
 
 void drawRight(const String& s, int16_t xRight, int16_t y) {
     canvas.setCursor(xRight - textWidth(s), y);
-    canvas.print(s);
+    printText(s);
 }
 
 // Battery glyph with its right edge at xRight, vertically centered on yMid.
@@ -869,14 +1080,14 @@ void drawText(const String& body) {
     for (uint8_t i = 0; i < n; i++) {
         if (mono) {
             canvas.setCursor(MARGIN_X, top + i * lineH + ascent);
-            canvas.print(code[i].s);
+            printText(code[i].s);
             drawCodeMarks(code[i], top + i * lineH, lineH, charW);
             continue;
         }
         int16_t wpx = textWidth(lines[i]);
         int16_t x = center ? (W - wpx) / 2 : MARGIN_X;
         canvas.setCursor(x, top + i * lineH + ascent);
-        canvas.print(lines[i]);
+        printText(lines[i]);
         caretX = x + wpx + 3;
         caretY = top + i * lineH;
     }
@@ -893,6 +1104,77 @@ void drawText(const String& body) {
     if (mode == NOTES && scrollBack == 0 && !style.center && !sleepingRender && caretY + lineH <= contentBottom() + 8) {
         canvas.fillRect(caretX, caretY + lineH / 8, 2 * styleScale(), lineH * 3 / 4, ink());
     }
+}
+
+// Live captions (POST /text?save=0&captions=1). Each paragraph is a line of
+// speech; a paragraph starting "> " is its translation, drawn in italics,
+// indented behind a rule. Blank lines are half-height gaps. Always follows the
+// end, like subtitles: the newest words sit at the bottom of what fits.
+void drawCaptions(const String& body) {
+    canvas.setTextColor(ink());
+    canvas.setTextWrap(false);
+    const GFXfont* fo = styleFont();
+    const GFXfont* ft = styleItalic();
+    const uint8_t sc = styleScale();
+    const int16_t indent = 22 * sc;
+    const int16_t top0 = contentTop(), bottom = contentBottom();
+
+    // Wrap every paragraph, keeping the newest lines (kind: 0 text, 1 translation, 2 gap).
+    const uint8_t CAP = 40;
+    static String text[CAP];
+    static uint8_t kind[CAP];
+    uint8_t n = 0;
+    auto push = [&](uint8_t k, const String& s) {
+        if (n == CAP) {
+            for (uint8_t i = 1; i < CAP; i++) { text[i - 1] = text[i]; kind[i - 1] = kind[i]; }
+            n--;
+        }
+        text[n] = s;
+        kind[n++] = k;
+    };
+    static String wrapped[24];
+    int start = 0;
+    while (start <= (int)body.length()) {
+        int nl = body.indexOf('\n', start);
+        String para = body.substring(start, nl < 0 ? body.length() : nl);
+        start = nl < 0 ? body.length() + 1 : nl + 1;
+        if (para.length() == 0) {
+            if (n && kind[n - 1] != 2) push(2, "");
+            continue;
+        }
+        const bool tr = para.startsWith("> ");
+        if (tr) para = para.substring(2);
+        setFontBoth(tr ? ft : fo, sc);
+        const uint8_t k = wrapText(para, W - 2 * MARGIN_X - (tr ? indent : 0), wrapped, 24, true);
+        for (uint8_t i = 0; i < k; i++) push(tr ? 1 : 0, wrapped[i]);
+    }
+    while (n && kind[n - 1] == 2) n--;
+
+    // From the end, take as many lines as fit.
+    auto height = [&](uint8_t k) -> int16_t {
+        const GFXfont* f = k == 1 ? ft : fo;
+        return k == 2 ? fo->yAdvance * sc / 2 : f->yAdvance * sc;
+    };
+    int16_t used = 0;
+    uint8_t first = n;
+    while (first > 0 && used + height(kind[first - 1]) <= bottom - top0) used += height(kind[--first]);
+    // Start on a spoken line, not a translation whose original was cut off.
+    while (first < n && kind[first] != 0) first++;
+    if (first == n) first = n ? n - 1 : 0;  // only translations fit: show the last one
+
+    int16_t y = top0;
+    for (uint8_t i = first; i < n; i++) {
+        const int16_t h = height(kind[i]);
+        if (kind[i] != 2) {
+            const bool tr = kind[i] == 1;
+            setFontBoth(tr ? ft : fo, sc);
+            if (tr) canvas.fillRect(MARGIN_X + 2 * sc, y + h / 10, 3 * sc, h, ink());  // joins across lines
+            canvas.setCursor(MARGIN_X + (tr ? indent : 0), y + h * 3 / 4);
+            printText(text[i]);
+        }
+        y += h;
+    }
+    lastTotalLines = lastPageLines = 0;  // no scrolling: captions follow the speaker
 }
 
 void drawCheckbox(int16_t x, int16_t y, int16_t s, bool checked) {
@@ -971,7 +1253,7 @@ void drawTodos() {
         for (uint8_t i = 0; i < nl; i++) {
             int16_t baseline = y + i * lineH + ascent;
             canvas.setCursor(textX, baseline);
-            canvas.print(lines[i]);
+            printText(lines[i]);
             if (t.done) {
                 int16_t sy = baseline - ascent / 3;
                 canvas.drawFastHLine(textX, sy, textWidth(lines[i]), ink());
@@ -1011,7 +1293,7 @@ void drawButton(int16_t x, int16_t y, int16_t w, int16_t h, const String& label,
     const int16_t capH = g.height;
     canvas.setTextColor(filled ? paper() : ink());
     canvas.setCursor(x + (w - textWidth(label)) / 2, y + (h + capH) / 2);
-    canvas.print(label);
+    printText(label);
     canvas.setTextColor(ink());
     addHit(x, y, w, h, kind, arg);
 }
@@ -1327,7 +1609,10 @@ void render() {
                 drawText(notes);
             }
             break;
-        case ANSWER: drawText(answer); break;
+        case ANSWER:
+            if (answerCaptions) drawCaptions(answer);
+            else drawText(answer);
+            break;
         case TIMER: drawTimer(); break;
         case TODO: drawTodos(); break;
         case TERMINAL: drawTerminal(); break;
@@ -1481,10 +1766,11 @@ void setNotes(const String& t) {
     lastFrameAt = millis();
 }
 
-void setAnswer(const String& t, bool mono = false) {
+void setAnswer(const String& t, bool mono = false, bool captions = false) {
     String clean = cleanText(t);
-    if (mode == ANSWER && clean == answer && mono == answerMono) return;
+    if (mode == ANSWER && clean == answer && mono == answerMono && captions == answerCaptions) return;
     answerMono = mono;
+    answerCaptions = captions && !mono;
     scrollBack = 0;
     if (mode != ANSWER) fullRefreshNeeded = true;
     answer = clean;
@@ -1514,7 +1800,7 @@ void parseTodos(const String& json) {
         todos[todoCount].done = d;
         todoCount++;
         JsonObject o = out.add<JsonObject>();
-        o["t"] = t;
+        o["t"] = toUtf8(t);
         o["d"] = d;
     }
     todosJson = "";
@@ -1526,7 +1812,7 @@ void rebuildTodosJson() {
     JsonArray out = canon.to<JsonArray>();
     for (uint8_t i = 0; i < todoCount; i++) {
         JsonObject o = out.add<JsonObject>();
-        o["t"] = todos[i].text;
+        o["t"] = toUtf8(todos[i].text);
         o["d"] = todos[i].done;
     }
     todosJson = "";
@@ -1553,7 +1839,7 @@ bool applyFrameJson(JsonDocument& doc) {
     for (JsonVariant v : incoming) {
         if (index++ < skip) continue;
         if (count >= TERM_ROWS) break;
-        String line = cleanText(v.as<String>());
+        String line = cleanText(v.as<String>(), false);  // built-in font: ASCII only
         line.replace("\n", "");
         if (line.length() > TERM_COLS) line = line.substring(0, TERM_COLS);
         termRows[count++] = line;
@@ -1659,6 +1945,13 @@ void handleStatus() {
     JsonDocument doc;
     doc["ok"] = true;
     doc["device"] = "xteink_x4_pro";
+    // What this build can show, so clients can adapt (older builds lack these).
+    doc["accents"] = true;   // Latin-1 letters are drawn; no need to fold to ASCII
+    doc["captions"] = true;  // POST /text?save=0&captions=1
+    JsonObject bj = doc["ble"].to<JsonObject>();
+    bj["available"] = (bool)HAVE_BLE;
+    bj["on"] = bleEnabled;
+    bj["connected"] = (bool)bleConnected;
     doc["host"] = String(HOSTNAME) + ".local";
     doc["controller"] = displayReady ? display.getControllerName() : "none";
     doc["ip"] = WiFi.localIP().toString();
@@ -1689,7 +1982,7 @@ void handleStatus() {
     tm["finished"] = timer.finished;
     tm["remainingMs"] = timerRemainingMs();
     tm["totalMs"] = timer.totalMs;
-    tm["label"] = timer.label;
+    tm["label"] = toUtf8(timer.label);
     JsonObject tc = doc["touch"].to<JsonObject>();
     tc["present"] = touchPresent;
     tc["wake"] = touchCfg.wake;
@@ -1720,14 +2013,15 @@ void handleFrame() {
 
 // POST /text          plain text -> Notes (saved on the device)
 // POST /text?save=0   plain text -> shown once, not saved (Ask Claude answers)
+//   &captions=1        ... as live captions: lines starting "> " are translations
 void handleTextPost() {
     String body = server.hasArg("plain") ? server.arg("plain") : String();
-    if (server.arg("save") == "0") setAnswer(body, server.arg("mono") == "1");
+    if (server.arg("save") == "0") setAnswer(body, server.arg("mono") == "1", server.arg("captions") == "1");
     else setNotes(body);
     sendNoContent();
 }
 
-void handleTextGet() { server.send(200, "text/plain; charset=utf-8", notes); }
+void handleTextGet() { server.send(200, "text/plain; charset=utf-8", toUtf8(notes)); }
 
 void handleTodosGet() { server.send(200, "application/json", todosJson); }
 
@@ -2160,6 +2454,142 @@ void handleResetWiFi() {
     ESP.restart();
 }
 
+// ============================================================================
+// BLUETOOTH (BLE) TEXT LINK
+// ============================================================================
+// A phone (or a Web Bluetooth page) can show text without Wi-Fi in the loop:
+// it goes through the same setAnswer() as POST /text?save=0.
+//
+// Service 7a3e0001-5c1d-4b8e-9f2a-3c6d8e1f0a42
+//   text   ...0002  write / write without response
+//          byte 0 = flags: 0x01 start, 0x02 end, 0x04 captions; then UTF-8.
+//          A message that fits one write is 0x03 (or 0x07 for captions).
+//          Longer ones: 0x01 + part, 0x00 + part ..., 0x02 + last part.
+//   status ...0003  read / notify: {"battery":82,"charging":false,"mode":"answer"}
+// BLE callbacks run on the Bluetooth task, so they only fill a buffer under a
+// mutex; loop() hands the finished text to the display code.
+
+#define BLE_SERVICE_UUID "7a3e0001-5c1d-4b8e-9f2a-3c6d8e1f0a42"
+#define BLE_TEXT_UUID    "7a3e0002-5c1d-4b8e-9f2a-3c6d8e1f0a42"
+#define BLE_STATUS_UUID  "7a3e0003-5c1d-4b8e-9f2a-3c6d8e1f0a42"
+
+bool bleStarted = false;
+
+#if HAVE_BLE
+BLEServer* bleServer = nullptr;
+BLECharacteristic* bleStatusChar = nullptr;
+SemaphoreHandle_t bleLock = nullptr;
+String bleIncoming;         // message being assembled (Bluetooth task)
+String blePendingText;      // finished message, waiting for loop()
+bool blePending = false, blePendingCaptions = false;
+unsigned long bleStatusAt = 0;
+
+class BleServerCb : public BLEServerCallbacks {
+    void onConnect(BLEServer*) override { bleConnected = true; }
+    void onDisconnect(BLEServer*) override {
+        bleConnected = false;
+        if (bleEnabled) BLEDevice::startAdvertising();  // let the phone reconnect
+    }
+};
+
+class BleTextCb : public BLECharacteristicCallbacks {
+    void onWrite(BLECharacteristic* c) override {
+        String v = c->getValue();
+        if (v.length() == 0) return;
+        const uint8_t flags = (uint8_t)v[0];
+        if (xSemaphoreTake(bleLock, pdMS_TO_TICKS(50)) != pdTRUE) return;
+        if (flags & 0x01) bleIncoming = "";
+        if (bleIncoming.length() + v.length() <= MAX_SAVED_BYTES + 512) bleIncoming += v.substring(1);
+        if (flags & 0x02) {
+            blePendingText = bleIncoming;
+            blePendingCaptions = flags & 0x04;
+            blePending = true;
+            bleIncoming = "";
+        }
+        xSemaphoreGive(bleLock);
+    }
+};
+
+String bleStatusJson() {
+    JsonDocument doc;
+    doc["battery"] = batt.known ? batt.pct : -1;
+    doc["charging"] = batt.charging;
+    doc["mode"] = MODE_NAMES[mode];
+    String out;
+    serializeJson(doc, out);
+    return out;
+}
+
+void bleStart() {
+    if (bleStarted) {
+        BLEDevice::startAdvertising();
+        return;
+    }
+    bleLock = xSemaphoreCreateMutex();
+    BLEDevice::init("X4 Pro Terminal");
+    BLEDevice::setMTU(517);
+    bleServer = BLEDevice::createServer();
+    bleServer->setCallbacks(new BleServerCb());
+    BLEService* svc = bleServer->createService(BLE_SERVICE_UUID);
+    BLECharacteristic* text = svc->createCharacteristic(
+        BLE_TEXT_UUID, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
+    text->setCallbacks(new BleTextCb());
+    bleStatusChar = svc->createCharacteristic(
+        BLE_STATUS_UUID, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
+    bleStatusChar->addDescriptor(new BLE2902());
+    bleStatusChar->setValue(bleStatusJson());
+    svc->start();
+    BLEAdvertising* adv = BLEDevice::getAdvertising();
+    adv->addServiceUUID(BLE_SERVICE_UUID);
+    adv->setScanResponse(true);
+    BLEDevice::startAdvertising();
+    bleStarted = true;
+    Serial.println("BLE: advertising as \"X4 Pro Terminal\"");
+}
+
+// Turning it off stops advertising and drops the connection right away; the
+// radio stack itself is released at the next restart.
+void bleStop() {
+    if (!bleStarted) return;
+    BLEDevice::stopAdvertising();
+    if (bleServer && bleConnected) bleServer->disconnect(bleServer->getConnId());
+}
+
+void bleLoop() {
+    if (!bleStarted) return;
+    if (blePending && xSemaphoreTake(bleLock, 0) == pdTRUE) {
+        String t = blePendingText;
+        const bool captions = blePendingCaptions;
+        blePending = false;
+        blePendingText = "";
+        xSemaphoreGive(bleLock);
+        setAnswer(t, false, captions);
+    }
+    if (bleConnected && millis() - bleStatusAt > 10000) {
+        bleStatusAt = millis();
+        bleStatusChar->setValue(bleStatusJson());
+        bleStatusChar->notify();
+    }
+}
+#else
+void bleStart() {}
+void bleStop() {}
+void bleLoop() {}
+#endif
+
+// POST /ble {"on":true|false}
+void handleBlePost() {
+    JsonDocument doc;
+    if (!readJsonBody(doc)) return;
+    if (doc["on"].is<bool>()) {
+        bleEnabled = doc["on"].as<bool>();
+        saveBle();
+        if (bleEnabled) bleStart();
+        else bleStop();
+    }
+    handleStatus();
+}
+
 void startServer() {
     server.on("/", HTTP_GET, handleRoot);
     server.on("/favicon.ico", HTTP_GET, handleFavicon);
@@ -2179,6 +2609,7 @@ void startServer() {
     server.on("/timer", HTTP_POST, handleTimer);
     server.on("/touch", HTTP_POST, handleTouchPost);
     server.on("/light", HTTP_POST, handleLightPost);
+    server.on("/ble", HTTP_POST, handleBlePost);
     server.on("/reset-wifi", HTTP_GET, handleResetWiFi);
     server.onNotFound([]() { server.send(404, "text/plain", "Not found\n"); });
     server.begin();
@@ -2332,12 +2763,14 @@ void setup() {
     WiFi.setSleep(false);
     startNtp();
     startServer();
+    if (bleEnabled) bleStart();
     requestRedraw(mode == WAITING);
     touchIgnoreUntil = millis() + 400;
 }
 
 void loop() {
     server.handleClient();
+    bleLoop();
     handleButtons();
     handleTouch();
 

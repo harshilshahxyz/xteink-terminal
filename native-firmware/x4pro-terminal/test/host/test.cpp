@@ -307,5 +307,57 @@ int main() {
     showMessage("WiFi setup", "Join this network:", AP_NAME);
     dumpCanvas("24-wifi-setup");
 
+    // Accented letters: kept as one Latin-1 byte each, UTF-8 again on the way out.
+    assert(cleanText("caf\xC3\xA9") == String("caf\xE9"));
+    assert(cleanText("\xC2\xBFqu\xC3\xA9?") == String("\xBFqu\xE9?"));
+    assert(cleanText("Stra\xC3\x9F" "e \xC3\x86on") == String("Strasse AEon"));     // spelled out
+    assert(cleanText("\xE6\x97\xA5 ok") == String(" ok"));                         // CJK dropped
+    assert(cleanText("\xC2\xBF" "ma\xC3\xB1" "ana?", false) == String("manana?")); // terminal: ASCII
+    assert(toUtf8(String("caf\xE9")) == String("caf\xC3\xA9"));
+    setFontBoth(&FreeSans12pt7b, 1);
+    assert(textWidth(String("\xE9")) == textWidth(String("e")));
+    post(handleStyle, R"({"font":"sans","size":"l","center":false})");
+    post(handleTextPost, "Espa\xC3\xB1ol: \xC2\xBF" "D\xC3\xB3nde est\xC3\xA1 la biblioteca?\n"
+                         "Fran\xC3\xA7" "ais: o\xC3\xB9 \xC3\xAA" "tes-vous? \xC3\x80 bient\xC3\xB4t, No\xC3\xABl.\n"
+                         "Deutsch: Gr\xC3\xBC\xC3\x9F" "e aus K\xC3\xB6ln, sch\xC3\xB6n!\n"
+                         "Nordisk: \xC3\x85rhus, \xC3\xB8l, S\xC3\xB8ren.\n"
+                         "\xC2\xA1Hola! \xC3\x81\xC3\x89\xC3\x8D\xC3\x93\xC3\x9A \xC3\x91 \xC3\xA1\xC3\xA9\xC3\xAD\xC3\xB3\xC3\xBA\xC3\xB1\xC3\xBC\xC3\xA7");
+    assert(mode == NOTES);
+    post(handleTextGet, nullptr);
+    assert(server.lastBody.indexOf("Espa\xC3\xB1ol") == 0);  // the page gets UTF-8 back
+    dump("25-accents-notes");
+    post(handleStyle, R"({"font":"serif","size":"m"})");
+    dump("25b-accents-serif-m");
+    post(handleStyle, R"({"font":"sans","size":"m"})");
+
+    // Captions: original lines, then "> " translations in italics behind a rule.
+    post(handleStyle, R"({"font":"sans","size":"m","center":false})");
+    post(handleTextPost, "Let's meet at the library on Friday at three.\n> Nos vemos en la biblioteca el viernes a las tres.\n\n"
+                         "Can you bring the notes from last week's class?\n> \xC2\xBFPuedes traer los apuntes de la clase de la semana pasada?\n\n"
+                         "I still don't understand the part about ...", "save", "0");
+    server.args["captions"] = "1"; handleTextPost();
+    assert(mode == ANSWER && answerCaptions && !answerMono);
+    post(handleStatus, nullptr);
+    assert(server.lastBody.indexOf("\"captions\":true") > 0 && server.lastBody.indexOf("\"accents\":true") > 0);
+    dump("26-captions");
+    // Much more than fits: the newest lines stay on screen, no scroll arrows.
+    std::string lots;
+    for (int i = 1; i <= 12; i++) lots += "Sentence number " + std::to_string(i) + " is here.\n> Frase n\xC3\xBAmero " + std::to_string(i) + " est\xC3\xA1 aqu\xC3\xAD.\n\n";
+    lots += "and the next one is still being ...";
+    post(handleTextPost, lots.c_str(), "save", "0"); server.args["captions"] = "1"; handleTextPost();
+    dump("26b-captions-overflow");
+    assert(lastTotalLines == 0);
+    post(handleStyle, R"({"font":"serif","size":"l"})");
+    dump("26c-captions-serif-l");
+    // Without captions=1 the same text is a plain answer again.
+    post(handleTextPost, "plain answer", "save", "0"); assert(!answerCaptions);
+    post(handleStyle, R"({"font":"sans","size":"m"})");
+
+    // Bluetooth setting: saved, reported in /status (no BLE stack in the host build).
+    post(handleBlePost, R"({"on":true})");
+    assert(bleEnabled && server.lastBody.indexOf("\"ble\":{\"available\":false,\"on\":true") > 0);
+    bleEnabled = false; loadState(); assert(bleEnabled);   // survives a restart
+    post(handleBlePost, R"({"on":false})"); assert(!bleEnabled);
+
     fprintf(stderr, "ALL CHECKS PASSED (refreshes=%d, full=%d)\n", display.refreshes, display.fullRefreshes);
 }
