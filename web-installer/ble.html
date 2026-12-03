@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>X4 Pro Terminal: Bluetooth</title>
+<link rel="icon" href="favicon.svg">
+<style>
+:root{--ink:#1a1a1a;--muted:#666;--line:#ddd;--bg:#faf9f6;--accent:#1a1a1a}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg)}
+main{max-width:640px;margin:0 auto;padding:24px 18px 60px}
+h1{font-size:24px;margin:0 0 4px}
+h2{font-size:17px;margin:28px 0 8px}
+p{margin:6px 0}
+.muted{color:var(--muted);font-size:14px}
+button,select{font:inherit;padding:9px 14px;border:1px solid var(--ink);border-radius:8px;background:#fff;color:var(--ink);cursor:pointer}
+button.primary{background:var(--accent);color:#fff}
+button:disabled{opacity:.4;cursor:default}
+textarea{width:100%;min-height:110px;font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:#fff}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.pill{display:inline-block;padding:2px 10px;border-radius:99px;background:#eee;font-size:14px}
+.pill.ok{background:#d8f0dc}.pill.bad{background:#f6d6d3}
+#preview{white-space:pre-wrap;border:1px solid var(--line);border-radius:8px;background:#fff;padding:10px;min-height:80px;font-size:15px}
+label.check{display:flex;gap:8px;align-items:center}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+ <h1>X4 Pro Terminal over Bluetooth</h1>
+ <p class="muted">Sends text and live captions straight to the reader. Needs Chrome or Edge on Android, macOS, Windows or ChromeOS (Safari and iOS don't support Web Bluetooth). On the reader's control page, turn on <b>Device &rarr; Bluetooth</b> first.</p>
+
+ <div class="row">
+  <button class="primary" id="connect">Connect</button>
+  <span class="pill" id="state">Not connected</span>
+  <span class="pill hidden" id="bat"></span>
+ </div>
+
+ <h2>Send text</h2>
+ <textarea id="text" placeholder="Type something for the reader. Accents work: ¿Dónde está la biblioteca?"></textarea>
+ <div class="row">
+  <button id="send" disabled>Show on reader</button>
+  <label class="check"><input type="checkbox" id="asCaptions"> As captions (lines starting "&gt; " are translations)</label>
+ </div>
+
+ <h2>Live captions from this device's mic</h2>
+ <p class="muted" id="speechNote">Uses the browser's speech recognition (on most devices this runs on Google's servers, so it needs internet). Translation uses Chrome's built-in on-device translator where available.</p>
+ <div class="row">
+  <select id="lang">
+   <option value="en-US">I speak English</option>
+   <option value="es-ES">I speak Spanish</option>
+   <option value="fr-FR">I speak French</option>
+   <option value="de-DE">I speak German</option>
+  </select>
+  <select id="to">
+   <option value="">No translation</option>
+   <option value="es" selected>Translate to Spanish</option>
+   <option value="en">Translate to English</option>
+   <option value="fr">Translate to French</option>
+   <option value="de">Translate to German</option>
+  </select>
+  <button id="listen" disabled>Start captions</button>
+ </div>
+ <div id="preview"></div>
+ <p class="muted" id="log"></p>
+</main>
+<script>
+// Must match the firmware (main.cpp, BLUETOOTH section).
+const SERVICE = '7a3e0001-5c1d-4b8e-9f2a-3c6d8e1f0a42';
+const TEXT = '7a3e0002-5c1d-4b8e-9f2a-3c6d8e1f0a42';
+const STATUS = '7a3e0003-5c1d-4b8e-9f2a-3c6d8e1f0a42';
+const START = 0x01, END = 0x02, CAPTIONS = 0x04;
+const CHUNK = 180;  // bytes per write; safe below the smallest common MTU
+
+const $ = s => document.querySelector(s);
+let device, textChar, sending = Promise.resolve();
+
+function state(msg, kind) { const e = $('#state'); e.textContent = msg; e.className = 'pill ' + (kind || ''); }
+function log(msg) { $('#log').textContent = msg; }
+
+if (!navigator.bluetooth) {
+  state('This browser has no Web Bluetooth', 'bad');
+  $('#connect').disabled = true;
+}
+
+$('#connect').onclick = async () => {
+  try {
+    device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
+    device.addEventListener('gattserverdisconnected', () => {
+      state('Disconnected', 'bad'); $('#send').disabled = $('#listen').disabled = true;
+    });
+    state('Connecting...');
+    const server = await device.gatt.connect();
+    const svc = await server.getPrimaryService(SERVICE);
+    textChar = await svc.getCharacteristic(TEXT);
+    const status = await svc.getCharacteristic(STATUS);
+    const showStatus = v => {
+      try {
+        const s = JSON.parse(new TextDecoder().decode(v));
+        if (s.battery >= 0) { $('#bat').textContent = 'Battery ' + s.battery + '%' + (s.charging ? ' (charging)' : ''); $('#bat').classList.remove('hidden'); }
+      } catch (e) {}
+    };
+    showStatus(await status.readValue());
+    await status.startNotifications();
+    status.addEventListener('characteristicvaluechanged', e => showStatus(e.target.value));
+    state('Connected to ' + (device.name || 'reader'), 'ok');
+    $('#send').disabled = false;
+    $('#listen').disabled = !Recognition;
+  } catch (e) {
+    state(e.name === 'NotFoundError' ? 'No reader chosen' : 'Could not connect', 'bad');
+    log(String(e.message || e));
+  }
+};
+
+// Send one message: flags byte + UTF-8, split into chunks. Queued so messages never interleave.
+function send(text, captions) {
+  sending = sending.then(async () => {
+    if (!textChar) return;
+    const bytes = new TextEncoder().encode(text);
+    const n = Math.max(1, Math.ceil(bytes.length / CHUNK));
+    for (let i = 0; i < n; i++) {
+      let flags = (i === 0 ? START : 0) | (i === n - 1 ? END : 0) | (captions ? CAPTIONS : 0);
+      const part = bytes.slice(i * CHUNK, (i + 1) * CHUNK);
+      const buf = new Uint8Array(part.length + 1);
+      buf[0] = flags; buf.set(part, 1);
+      if (textChar.writeValueWithoutResponse) await textChar.writeValueWithoutResponse(buf);
+      else await textChar.writeValue(buf);
+    }
+  }).catch(e => log('Send failed: ' + (e.message || e)));
+  return sending;
+}
+
+$('#send').onclick = () => send($('#text').value, $('#asCaptions').checked).then(() => log('Sent.'));
+
+// ---- Live captions --------------------------------------------------------
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!Recognition) $('#speechNote').textContent = 'This browser has no speech recognition. Try Chrome.';
+
+let rec = null, finals = [], partial = '', lastSend = 0, sentWords = 0, translator = null;
+
+function layout() {
+  const blocks = finals.slice(-3).map(f => f.tr ? f.text + '\n> ' + f.tr : f.text);
+  if (partial) blocks.push(partial + ' ...');
+  return blocks.join('\n\n') || 'Listening...';
+}
+
+function update(force) {
+  const words = partial.split(/\s+/).filter(Boolean).length;
+  const now = Date.now();
+  // Adaptive: every finished sentence, or 4+ new words at least a second apart.
+  if (force || (words - sentWords >= 4 && now - lastSend >= 1000)) {
+    lastSend = now; sentWords = force ? 0 : words;
+    const t = layout();
+    $('#preview').textContent = t;
+    send(t, true);
+  } else {
+    $('#preview').textContent = layout();
+  }
+}
+
+async function makeTranslator(from, to) {
+  if (!to || from === to || !('Translator' in self)) return null;
+  try {
+    const avail = await Translator.availability({ sourceLanguage: from, targetLanguage: to });
+    if (avail === 'unavailable') return null;
+    return await Translator.create({ sourceLanguage: from, targetLanguage: to });
+  } catch (e) { return null; }
+}
+
+$('#listen').onclick = async () => {
+  if (rec) { rec.onend = null; rec.stop(); rec = null; $('#listen').textContent = 'Start captions'; return; }
+  const lang = $('#lang').value, from = lang.slice(0, 2), to = $('#to').value;
+  translator = await makeTranslator(from, to);
+  if (to && to !== from && !translator) log('On-device translation is not available in this browser, so captions only.');
+  finals = []; partial = ''; sentWords = 0;
+  rec = new Recognition();
+  rec.lang = lang; rec.continuous = true; rec.interimResults = true;
+  rec.onresult = async e => {
+    partial = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i], text = r[0].transcript.trim();
+      if (!text) continue;
+      if (r.isFinal) {
+        const f = { text };
+        finals.push(f);
+        if (translator) { try { f.tr = await translator.translate(text); } catch (err) {} }
+        update(true);
+      } else {
+        partial += (partial ? ' ' : '') + text;
+      }
+    }
+    if (partial) update(false);
+  };
+  rec.onerror = e => log('Speech: ' + e.error);
+  rec.onend = () => { if (rec) rec.start(); };  // keep listening after pauses
+  rec.start();
+  $('#listen').textContent = 'Stop captions';
+  update(true);
+};
+</script>
+</body>
+</html>
