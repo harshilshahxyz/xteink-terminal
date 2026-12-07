@@ -81,8 +81,8 @@ struct ContentView: View {
         switch model.link {
         case .checking:
             return "Looking for the reader at \(model.host)"
-        case .offline:
-            return "Can't reach the reader at \(model.host)"
+        case .offline(let reason):
+            return "Can't reach the reader at \(model.host): \(reason)"
         case .connected(let battery):
             if let battery {
                 return "Reader connected, battery \(battery)%"
@@ -154,8 +154,17 @@ struct ContentView: View {
 
     // MARK: Mic
 
-    private var micBusy: Bool {
+    private var micWorking: Bool {
         model.micState == .preparing || model.micState == .stopping
+    }
+
+    private var micLabel: String {
+        switch model.micState {
+        case .idle: return "Start listening"
+        case .preparing: return "Cancel"
+        case .listening: return "Stop listening"
+        case .stopping: return "Finishing"
+        }
     }
 
     private var micBar: some View {
@@ -168,7 +177,7 @@ struct ContentView: View {
                     Circle()
                         .fill(model.micState == .listening ? Color.red : Color.accentColor)
                         .frame(width: 76, height: 76)
-                    if micBusy {
+                    if micWorking {
                         ProgressView()
                             .tint(.white)
                     } else {
@@ -178,8 +187,8 @@ struct ContentView: View {
                     }
                 }
             }
-            .disabled(micBusy)
-            .accessibilityLabel(model.micState == .listening ? "Stop listening" : "Start listening")
+            .disabled(model.micState == .stopping)
+            .accessibilityLabel(micLabel)
 
             Text(micCaption)
                 .font(.footnote)
@@ -195,7 +204,7 @@ struct ContentView: View {
     private var micCaption: String {
         switch model.micState {
         case .idle: return "Tap to talk"
-        case .preparing: return "Getting ready. The first time, this downloads the speech model."
+        case .preparing: return "Getting ready. The first time, this downloads the speech model. Tap to cancel."
         case .listening: return "Listening. Tap to stop."
         case .stopping: return "Finishing the last phrase"
         }

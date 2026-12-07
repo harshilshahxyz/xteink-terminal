@@ -4,6 +4,10 @@ import Speech
 /// Speech-to-text that runs on the iPhone, using Apple's SpeechAnalyzer
 /// (iOS 26 and later). Audio never leaves the phone.
 ///
+/// Two engines can sit behind it: SpeechTranscriber, the newer and more
+/// accurate model, where the phone supports it; otherwise DictationTranscriber,
+/// the model behind keyboard dictation, which older phones can run.
+///
 /// While you talk it reports the phrase it is still working out through
 /// `onPartial` (the whole phrase so far, replaced each time), and each phrase
 /// once it is settled through `onFinal`.
@@ -25,7 +29,11 @@ final class Dictation {
             case .micDenied:
                 return "Microphone access is off. Turn it on in Settings > Apps > X4 Notes."
             case .unsupportedDevice:
+                #if targetEnvironment(simulator)
+                return "The simulator has no speech-to-text. Run the app on your iPhone to use the mic."
+                #else
                 return "This iPhone can't run Apple's on-device speech-to-text."
+                #endif
             case .unsupportedLanguage(let id):
                 return "On-device speech-to-text doesn't support this language yet (\(id))."
             case .noAudioFormat:
@@ -51,68 +59,117 @@ final class Dictation {
     private var inputBuilder: AsyncStream<AnalyzerInput>.Continuation?
     private var resultsTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
+    /// Goes up on every start and every cancel. A start that finds it changed
+    /// while it was waiting (say, on a slow model download) gives up quietly.
+    private var attempt = 0
 
     // MARK: Start
 
     func start(locale preferred: Locale = .current) async {
         guard state == .idle else { return }
+        attempt += 1
+        let mine = attempt
         state = .preparing
         do {
             guard await AVAudioApplication.requestRecordPermission() else {
                 throw Problem.micDenied
             }
-            guard SpeechTranscriber.isAvailable else {
+            // Pick the engine. Volatile results are the "still working it out" text.
+            let module: any SpeechModule
+            let listen: () -> Task<Void, Never>
+            if SpeechTranscriber.isAvailable,
+               let locale = await SpeechTranscriber.supportedLocale(equivalentTo: preferred) {
+                let transcriber = SpeechTranscriber(locale: locale,
+                                                    transcriptionOptions: [],
+                                                    reportingOptions: [.volatileResults],
+                                                    attributeOptions: [])
+                module = transcriber
+                listen = { [weak self] in
+                    Task { @MainActor in
+                        do {
+                            for try await result in transcriber.results {
+                                self?.deliver(String(result.text.characters), isFinal: result.isFinal)
+                            }
+                        } catch {
+                            self?.resultsFailed(error)
+                        }
+                    }
+                }
+            } else if let locale = await DictationTranscriber.supportedLocale(equivalentTo: preferred) {
+                let transcriber = DictationTranscriber(locale: locale,
+                                                       contentHints: [],
+                                                       transcriptionOptions: [],
+                                                       reportingOptions: [.volatileResults],
+                                                       attributeOptions: [])
+                module = transcriber
+                listen = { [weak self] in
+                    Task { @MainActor in
+                        do {
+                            for try await result in transcriber.results {
+                                self?.deliver(String(result.text.characters), isFinal: result.isFinal)
+                            }
+                        } catch {
+                            self?.resultsFailed(error)
+                        }
+                    }
+                }
+            } else if SpeechTranscriber.isAvailable {
+                throw Problem.unsupportedLanguage(preferred.identifier)
+            } else {
                 throw Problem.unsupportedDevice
             }
-            guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: preferred) else {
-                throw Problem.unsupportedLanguage(preferred.identifier)
-            }
-
-            // Volatile results are the "still working it out" text.
-            let transcriber = SpeechTranscriber(locale: locale,
-                                                transcriptionOptions: [],
-                                                reportingOptions: [.volatileResults],
-                                                attributeOptions: [])
 
             // The first run downloads the speech model for this language.
-            if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
                 try await request.downloadAndInstall()
             }
 
-            guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+            guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
                 throw Problem.noAudioFormat
             }
 
-            let analyzer = SpeechAnalyzer(modules: [transcriber])
+            // The slow steps are done. Stop here if this start was cancelled meanwhile.
+            guard attempt == mine else { return }
+
+            let analyzer = SpeechAnalyzer(modules: [module])
             let (inputSequence, builder) = AsyncStream.makeStream(of: AnalyzerInput.self)
             self.analyzer = analyzer
             self.inputBuilder = builder
-
-            resultsTask = Task { [weak self] in
-                do {
-                    for try await result in transcriber.results {
-                        let text = String(result.text.characters)
-                        if result.isFinal {
-                            self?.onFinal(text)
-                        } else {
-                            self?.onPartial(text)
-                        }
-                    }
-                } catch is CancellationError {
-                    // Stopped on purpose.
-                } catch {
-                    self?.onProblem("Speech-to-text stopped: \(error.localizedDescription)")
-                }
-            }
+            resultsTask = listen()
 
             try startMicrophone(feeding: builder, in: format)
             try await analyzer.start(inputSequence: inputSequence)
+            guard attempt == mine else {
+                await abandon()
+                return
+            }
             watchForAudioChanges()
             state = .listening
         } catch {
+            guard attempt == mine else { return }
             await abandon()
             onProblem(error.localizedDescription)
         }
+    }
+
+    /// Gives up on a start that is still getting ready.
+    func cancelStart() {
+        guard state == .preparing else { return }
+        attempt += 1
+        state = .idle
+    }
+
+    private func deliver(_ text: String, isFinal: Bool) {
+        if isFinal {
+            onFinal(text)
+        } else {
+            onPartial(text)
+        }
+    }
+
+    private func resultsFailed(_ error: Error) {
+        if error is CancellationError { return }     // stopped on purpose
+        onProblem("Speech-to-text stopped: \(error.localizedDescription)")
     }
 
     private func startMicrophone(feeding builder: AsyncStream<AnalyzerInput>.Continuation,

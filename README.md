@@ -35,6 +35,7 @@ The reader joins your Wi-Fi and serves a control page at **http://x4pro.local**.
 | **Clock & battery** | A status bar with the date, time and charge. A hardware clock keeps time while the reader is off. |
 | **Power off** | Your list stays on screen with no power, because that's how e-ink works. Press the power button to wake it. |
 | **Terminal mirror** | `mac-bridge/x4_tmux_bridge.py` sends a `tmux` pane to the reader. Works on both devices. |
+| **Talk to it (iPhone)** | [X4 Notes](iphone-app/) is an iPhone app: tap the mic and talk, and the note shows up on the reader. Speech becomes text on the phone itself. Early version, built from source with Xcode. |
 
 <p align="center">
   <img src="docs/media/screens/tasks.png" width="260" alt="To-do list with the clock and battery bar">
@@ -100,6 +101,14 @@ ls /dev/cu.*
 
 No `usbmodem` port? See [Troubleshooting](native-firmware/x4pro-terminal/README.md#troubleshooting).
 
+## Where this is going
+
+The reader started as a screen you type to from a browser. The direction now is to make it something you can talk to, with your phone as its microphone and keyboard.
+
+- **Now:** [X4 Notes](iphone-app/) on an iPhone. Talk or type, and the note lands on the reader over Wi-Fi.
+- **Next:** the same app over Bluetooth, so it works away from Wi-Fi. The X4 Pro firmware already has the [Bluetooth text link](native-firmware/x4pro-terminal/README.md#bluetooth-protocol) for it.
+- **After that:** setting up the reader's Wi-Fi from the phone, and live captions from the phone's microphone.
+
 ## Repository layout
 
 ```
@@ -109,7 +118,7 @@ native-firmware/
     test/host/      Compiles the firmware on your computer, checks it, renders its screens
   x4-terminal/      Original X4 firmware (ESP32-C3, GxEPD2)
 mac-bridge/         tmux → reader bridge (works with both)
-iphone-app/         X4 Notes: dictate on an iPhone, the note shows on the X4 Pro (v1, not yet built)
+iphone-app/         X4 Notes: dictate on an iPhone, the note shows on the X4 Pro (early version)
 freeink-sdk/        Hardware layer for the X4 Pro (git submodule)
 docs/media/         Photos, demo clips, rendered screens
 .github/workflows/  CI: host test + firmware build, binaries attached to releases
