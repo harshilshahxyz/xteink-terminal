@@ -109,6 +109,7 @@ native-firmware/
     test/host/      Compiles the firmware on your computer, checks it, renders its screens
   x4-terminal/      Original X4 firmware (ESP32-C3, GxEPD2)
 mac-bridge/         tmux → reader bridge (works with both)
+iphone-app/         X4 Notes: dictate on an iPhone, the note shows on the X4 Pro (v1, not yet built)
 freeink-sdk/        Hardware layer for the X4 Pro (git submodule)
 docs/media/         Photos, demo clips, rendered screens
 .github/workflows/  CI: host test + firmware build, binaries attached to releases

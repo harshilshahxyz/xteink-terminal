@@ -1,0 +1,103 @@
+# X4 Notes (iPhone)
+
+Talk into your iPhone and the words show up on an X4 Pro running the
+[X4 Pro Terminal firmware](../native-firmware/x4pro-terminal/). The phone does
+the speech-to-text itself (Apple's on-device `SpeechAnalyzer`, iOS 26 and
+later), so there is no computer in the loop and no cloud account. A microphone
+plugged into the phone, like a clip-on lavalier, is used automatically.
+
+**Status: v1, written but not yet built.** The code was written without a Mac
+toolchain, so it has not been compiled or run on a phone yet. Expect a round of
+small fixes on the first build.
+
+## What v1 does
+
+- One note, shown on the phone and mirrored to the reader's **Notes** screen.
+- Tap the mic and talk. The phrase still being worked out is gray; it turns
+  solid once it settles. Tap again to stop.
+- Type or edit the note by hand when the mic is off. Edits go to the reader too.
+- The note is kept on the phone between launches. If the phone's note is empty
+  when it first finds the reader, it loads the reader's saved note.
+- If the reader drops off Wi-Fi, the phone keeps the note and sends the latest
+  version when the reader is back.
+- Settings (gear): reader address, replace the phone's note with the reader's,
+  clear the note in both places.
+
+Not in v1:
+
+- **Bluetooth.** The firmware already has a
+  [Bluetooth text link](../native-firmware/x4pro-terminal/README.md#bluetooth-protocol)
+  that works without Wi-Fi. This app doesn't use it yet.
+- The reader's live captions view, setting up the reader's Wi-Fi from the
+  phone, listening with the phone locked, and more than one note.
+
+## Run it on your iPhone
+
+You need Xcode (the current one needs macOS Tahoe 26.6 or later) and an iPhone
+on iOS 26 or later.
+
+1. Open `X4Notes.xcodeproj` in Xcode.
+2. In the left sidebar click the blue **X4Notes** project icon, pick the
+   **X4Notes** target, then the **Signing & Capabilities** tab. Choose your
+   **Team**. If Xcode complains about the bundle identifier, change
+   `io.github.harshilshahxyz.X4Notes` to anything unique to you.
+3. Plug the iPhone in with a cable and unlock it. The first time, the phone asks
+   you to trust the Mac and to turn on **Developer Mode** (Settings > Privacy &
+   Security > Developer Mode), which restarts it.
+4. Pick your iPhone in the device menu at the top of the Xcode window and press
+   **Run** (the play button).
+5. On the phone, allow **Local Network** and **Microphone** when asked. The
+   first time you tap the mic, iOS downloads the speech model for your language,
+   which can take a minute.
+
+The phone and the reader have to be on the same Wi-Fi. The status line at the
+top of the app turns green when it finds the reader at `x4pro.local`.
+
+## How it talks to the reader
+
+It uses the same routes as the reader's own control page, so the firmware needs
+no change:
+
+| Request | Used for |
+|---|---|
+| `GET /status` | Is the reader there, its battery level, and whether it draws accented letters |
+| `GET /text` | Load the saved note |
+| `POST /text` (plain text) | Replace the note. The reader saves it about 3 s after the last change |
+
+- **Characters.** The reader's fonts are ASCII, and newer firmware also draws
+  Western European accented letters. The app keeps accents when `/status` says
+  `"accents": true` and folds them to plain letters otherwise. Curly quotes and
+  dashes become plain ones, and emoji are dropped.
+- **Length.** The reader keeps the last 3800 characters of a note, so that is
+  all the app sends of a longer one. The full note stays on the phone.
+- **Pace.** While you talk, the reader is updated when a phrase is finished, or
+  after at least 4 new words and 1 second. E-ink is slow to redraw, so sending
+  every changed word would only flicker.
+
+## Files
+
+| File | What |
+|---|---|
+| `X4Notes/Dictation.swift` | Microphone and on-device speech-to-text |
+| `X4Notes/ReaderClient.swift` | The HTTP calls to the reader |
+| `X4Notes/ReaderText.swift` | Shaping text into what the reader's fonts can show |
+| `X4Notes/NoteModel.swift` | The note, the link to the reader, and when to send |
+| `X4Notes/ContentView.swift` | The screen and the settings sheet |
+| `X4Notes/Info.plist` | Permission messages, and permission to use plain HTTP on the local network |
+
+## If something goes wrong
+
+- **Xcode won't open the project.** Make a new project instead: File > New >
+  Project > iOS > App, name it `X4Notes`, interface SwiftUI. Delete the two
+  Swift files Xcode created, drag in the six `.swift` files from `X4Notes/`, and
+  copy the four keys from `X4Notes/Info.plist` into the target's **Info** tab.
+- **Build errors.** This code has never met a compiler, so a wrong API name or
+  two is likely. Copy the red error lines out of Xcode; each one names the file
+  and line to fix.
+- **"Can't reach the reader".** Check both are on the same Wi-Fi, and that the
+  app is allowed under Settings > Privacy & Security > Local Network. If
+  `x4pro.local` still doesn't work, put the number address from the reader's
+  start screen into the app's settings.
+- **The mic reports a speech-to-text permission error.** The app asks for the
+  microphone only. If iOS also wants Speech Recognition permission, call
+  `SFSpeechRecognizer.requestAuthorization` at the top of `Dictation.start()`.
