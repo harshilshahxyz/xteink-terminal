@@ -1,6 +1,6 @@
 # bolovaat (iPhone)
 
-The iPhone app for [bolovaat](https://harshilshahxyz.github.io/bolovaat/). It was
+The iPhone app for [bolovaat](https://bolovaat.com/). It was
 called X4 Notes until December 2026.
 
 Talk into your iPhone and the words show up on an X4 Pro running the
@@ -102,8 +102,8 @@ no change:
 The app is not on the App Store yet. These are the two public pages a listing
 needs, and the app links to both from Settings:
 
-- Privacy policy: <https://harshilshahxyz.github.io/bolovaat/privacy.html>
-- Support: <https://harshilshahxyz.github.io/bolovaat/support.html>
+- Privacy policy: <https://bolovaat.com/privacy.html>
+- Support: <https://bolovaat.com/support.html>
 
 If the app changes what it does with data, change the privacy page, its date,
 and `PrivacyInfo.xcprivacy` together.

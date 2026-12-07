@@ -247,8 +247,8 @@ struct SettingsSheet: View {
     @State private var host = ""
     @State private var confirmClear = false
 
-    private static let privacyURL = URL(string: "https://harshilshahxyz.github.io/bolovaat/privacy.html")!
-    private static let supportURL = URL(string: "https://harshilshahxyz.github.io/bolovaat/support.html")!
+    private static let privacyURL = URL(string: "https://bolovaat.com/privacy.html")!
+    private static let supportURL = URL(string: "https://bolovaat.com/support.html")!
     private static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
 
     var body: some View {

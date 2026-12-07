@@ -35,7 +35,7 @@ The reader joins your Wi-Fi and serves a control page at **http://x4pro.local**.
 | **Clock & battery** | A status bar with the date, time and charge. A hardware clock keeps time while the reader is off. |
 | **Power off** | Your list stays on screen with no power, because that's how e-ink works. Press the power button to wake it. |
 | **Terminal mirror** | `mac-bridge/x4_tmux_bridge.py` sends a `tmux` pane to the reader. Works on both devices. |
-| **Talk to it (iPhone)** | [bolovaat](iphone-app/) is an iPhone app: tap the mic and talk, and the note shows up on the reader. Speech becomes text on the phone itself. Early version, built from source with Xcode. |
+| **Talk to it (iPhone)** | [bolovaat](https://bolovaat.com/) is an iPhone app ([source](iphone-app/)): tap the mic and talk, and the note shows up on the reader. Speech becomes text on the phone itself. Early version, built from source with Xcode. |
 
 <p align="center">
   <img src="docs/media/screens/tasks.png" width="260" alt="To-do list with the clock and battery bar">
