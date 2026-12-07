@@ -359,5 +359,31 @@ int main() {
     bleEnabled = false; loadState(); assert(bleEnabled);   // survives a restart
     post(handleBlePost, R"({"on":false})"); assert(!bleEnabled);
 
+    // Switching views by touch uses a fast refresh, so the reader answers a tap
+    // right away; every FULL_REFRESH_EVERY_VIEWS-th switch is a full one.
+    post(handleStyle, R"({"nav":true})");
+    post(handleView, R"({"view":"notes"})");
+    requestRedraw(true); updateDisplay();                      // start from a clean screen
+    assert(viewChangesSinceFull == 0);
+    for (int i = 1; i <= FULL_REFRESH_EVERY_VIEWS; i++) {
+        const int all0 = display.refreshes, full0 = display.fullRefreshes;
+        tapHit(HIT_NAV, i % 2);                                 // Tasks, Notes, Tasks, ...
+        assert(mode == (i % 2 ? TODO : NOTES) && dirty);
+        updateDisplay();
+        assert(display.refreshes == all0 + 1 && !dirty);
+        const bool wasFull = display.fullRefreshes == full0 + 1;
+        assert(wasFull == (i == FULL_REFRESH_EVERY_VIEWS));     // only the last one is full
+    }
+    assert(viewChangesSinceFull == 0);
+    // Text arriving for another view is a view change too (fast), not a full flash.
+    {
+        const int full0 = display.fullRefreshes;
+        post(handleTextPost, "hello");  updateDisplay(); assert(mode == NOTES);
+        post(handleTextPost, "an answer", "save", "0"); updateDisplay(); assert(mode == ANSWER);
+        assert(display.fullRefreshes == full0);
+        // An explicit refresh request is still a full one.
+        post(handleRefresh, ""); updateDisplay(); assert(display.fullRefreshes == full0 + 1);
+    }
+
     fprintf(stderr, "ALL CHECKS PASSED (refreshes=%d, full=%d)\n", display.refreshes, display.fullRefreshes);
 }

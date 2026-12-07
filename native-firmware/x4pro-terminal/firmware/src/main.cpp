@@ -276,6 +276,12 @@ const char* sleepNote = nullptr;
 uint16_t fastCount = 0;
 unsigned long lastFrameAt = 0;
 const uint16_t FULL_REFRESH_EVERY = 40;  // fast refreshes before a ghost-clearing full one
+// Switching to another view (a tab tap, a swipe, the menu) uses a fast refresh
+// so the reader answers a touch right away. A full refresh takes several times
+// longer and flashes. Swapping whole screens ghosts more than editing one, so
+// every few switches one of them is a full refresh.
+const uint8_t FULL_REFRESH_EVERY_VIEWS = 6;
+uint8_t viewChangesSinceFull = 0;
 
 unsigned long notesChangedAt = 0;
 bool notesUnsaved = false;
@@ -415,6 +421,12 @@ void saveTime() {
 void requestRedraw(bool full = false) {
     dirty = true;
     if (full) fullRefreshNeeded = true;
+}
+
+// Redraw for a change of view: fast, with a full refresh every few changes.
+void requestViewRedraw() {
+    dirty = true;
+    if (++viewChangesSinceFull >= FULL_REFRESH_EVERY_VIEWS) fullRefreshNeeded = true;
 }
 
 void styleChanged() {
@@ -1646,6 +1658,7 @@ void updateDisplay() {
     render();
     if (!pushCanvas(full, true)) return;
     fastCount = full ? 0 : fastCount + 1;
+    if (full) viewChangesSinceFull = 0;
     fullRefreshNeeded = false;
     dirty = false;
 }
@@ -1759,7 +1772,7 @@ void setNotes(const String& t) {
     if (mode != NOTES) {
         mode = NOTES;
         saveMode();
-        requestRedraw(true);
+        requestViewRedraw();
     } else if (changed) {
         requestRedraw();
     }
@@ -1772,10 +1785,11 @@ void setAnswer(const String& t, bool mono = false, bool captions = false) {
     answerMono = mono;
     answerCaptions = captions && !mono;
     scrollBack = 0;
-    if (mode != ANSWER) fullRefreshNeeded = true;
+    const bool newView = mode != ANSWER;
     answer = clean;
     mode = ANSWER;
-    dirty = true;
+    if (newView) requestViewRedraw();
+    else dirty = true;
     lastFrameAt = millis();
 }
 
@@ -1825,7 +1839,7 @@ void setMode(Mode m) {
     todoFirst = 0;
     mode = m;
     saveMode();
-    requestRedraw(true);
+    requestViewRedraw();
 }
 
 bool applyFrameJson(JsonDocument& doc) {
@@ -2038,7 +2052,7 @@ void handleTodosPost() {
         if (mode != TODO) {
             mode = TODO;
             saveMode();
-            requestRedraw(true);
+            requestViewRedraw();
         } else {
             requestRedraw();
         }
@@ -2115,7 +2129,7 @@ void startTimer(uint32_t seconds, const String& label) {
     timer.label = cleanText(label).substring(0, 40);
     mode = TIMER;
     lastTimerSecond = -1;
-    requestRedraw(true);
+    requestViewRedraw();
 }
 
 void pauseResumeTimer() {
@@ -2143,7 +2157,7 @@ void cancelTimer() {
     timer = Timer();
     if (wasShowing) {
         mode = modeBeforeTimer;
-        requestRedraw(true);
+        requestViewRedraw();
     }
 }
 
@@ -2377,7 +2391,7 @@ void onSwipe(float sx, float sy, float ex, float ey) {
         if (cycle[next] == ANSWER) {
             scrollBack = 0;
             mode = ANSWER;
-            requestRedraw(true);
+            requestViewRedraw();
         } else {
             goMode(cycle[next]);
         }
