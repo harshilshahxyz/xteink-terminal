@@ -29,6 +29,7 @@
 #include <WebServer.h>
 #include <ESPmDNS.h>
 #include <Preferences.h>
+#include <LittleFS.h>
 #include <ArduinoJson.h>
 #include <Adafruit_GFX.h>
 #include <Fonts/FreeSans9pt7b.h>
@@ -167,8 +168,8 @@ Preferences prefs;
 Rtc rtc;
 BatteryMonitor* battery = nullptr;
 
-enum Mode : uint8_t { WAITING, NOTES, TODO, ANSWER, TERMINAL, TIMER, MENU, TOUCHTEST, LIGHT };
-const char* const MODE_NAMES[] = {"waiting", "notes", "todo", "answer", "terminal", "timer", "menu", "touchtest", "light"};
+enum Mode : uint8_t { WAITING, NOTES, TODO, ANSWER, TERMINAL, TIMER, MENU, TOUCHTEST, LIGHT, NOTELIST };
+const char* const MODE_NAMES[] = {"waiting", "notes", "todo", "answer", "terminal", "timer", "menu", "touchtest", "light", "notelist"};
 Mode mode = WAITING;
 Mode modeBeforeMenu = NOTES;
 
@@ -191,7 +192,8 @@ const int16_t TARGET_X = 100, TARGET_Y = 150;
 enum HitKind : uint8_t {
     HIT_TODO, HIT_TIMER_TOGGLE, HIT_TIMER_ADD, HIT_TIMER_CANCEL, HIT_TIMER_PRESET, HIT_TIMER_AGAIN, HIT_MENU,
     HIT_NAV, HIT_SCROLL, HIT_TEST_DONE,
-    HIT_LIGHT_TOGGLE, HIT_LIGHT_DOWN, HIT_LIGHT_UP, HIT_LIGHT_BAR, HIT_WARM_DOWN, HIT_WARM_UP, HIT_WARM_BAR
+    HIT_LIGHT_TOGGLE, HIT_LIGHT_DOWN, HIT_LIGHT_UP, HIT_LIGHT_BAR, HIT_WARM_DOWN, HIT_WARM_UP, HIT_WARM_BAR,
+    HIT_NOTE_SAVE, HIT_NOTE_NEW, HIT_NOTE_OPEN
 };
 struct Hit {
     int16_t x, y, w, h;
@@ -234,6 +236,27 @@ uint32_t deviceRev = 0;
 uint32_t todosRev = 0;
 
 String notes;   // persisted
+
+// Saved notes. `notes` is the one being written, kept in NVS as before. Save
+// puts a copy in the reader's file storage: /n<id>.txt for each note, with
+// /notes.json listing them, newest first. A saved note that is open keeps
+// saving to its file as it changes, so you can come back and carry on.
+const uint8_t MAX_NOTES = 32;
+const uint8_t TILES_PER_PAGE = 8;
+struct NoteInfo {
+    uint16_t id = 0;
+    uint32_t updated = 0;  // epoch seconds; 0 if the clock wasn't set
+    uint16_t chars = 0;
+    String title;          // the first 90 characters, on one line
+};
+NoteInfo library[MAX_NOTES];
+uint8_t libraryCount = 0;
+bool libraryReady = false;   // file storage mounted
+uint16_t currentNote = 0;    // id of the saved note being written; 0 = not saved yet
+uint16_t nextNoteId = 1;
+bool noteFileStale = false;  // the saved copy is behind `notes`
+uint32_t noteRev = 0;        // bumped when the note being written is swapped for another
+uint8_t listFirst = 0;       // first tile shown on the saved-notes screen
 String answer;  // transient text (Ask Claude, Python output); not persisted
 bool answerMono = false;  // render the transient text in monospace (Python)
 bool answerCaptions = false;  // render it as live captions ("> " lines are translations)
@@ -313,6 +336,8 @@ void parseTodos(const String& json);
 void goMode(Mode m);
 void startTouchTest();
 void openLight();
+void loadLibrary();
+bool saveCurrentNote();
 
 bool bleEnabled = false;  // Bluetooth text link (Device panel); off by default
 volatile bool bleConnected = false;
@@ -328,6 +353,7 @@ void loadState() {
     tzOffsetMin = prefs.getShort("tz", 0);
     clock24 = prefs.getBool("clock24", false);
     notes = prefs.getString("notes", "");
+    currentNote = (uint16_t)prefs.getShort("cur", 0);
     String tj = prefs.getString("todos", "[]");
     uint8_t savedMode = prefs.getUChar("mode", NOTES);
     touchCfg.flipX = prefs.getBool("tflipx", false);
@@ -339,6 +365,7 @@ void loadState() {
     light.warmth = min<uint8_t>(prefs.getUChar("lwarm", 50), 100);
     prefs.end();
 
+    loadLibrary();
     parseTodos(tj);
     if (savedMode == TODO) mode = TODO;
     else if (notes.length() > 0) mode = NOTES;
@@ -1470,9 +1497,15 @@ void drawNav() {
         scrollable = todoFirst > 0 || todoShownEnd < todoTotal;
         canUp = todoFirst > 0;
         canDown = todoShownEnd < todoTotal;
+    } else if (mode == NOTELIST) {
+        scrollable = libraryCount + 1 > TILES_PER_PAGE;
+        canUp = listFirst > 0;
+        canDown = listFirst + TILES_PER_PAGE < libraryCount + 1;
     }
-    const int16_t arrowW = 90;
-    const int16_t tabsW = W - (scrollable ? 2 * arrowW : 0);
+    // On the Notes page the bar also carries Save and "+" (a new note).
+    const bool noteActions = mode == NOTES && libraryReady;
+    const int16_t arrowW = 90, actionW = 78;
+    const int16_t tabsW = W - (scrollable ? 2 * arrowW : 0) - (noteActions ? 2 * actionW : 0);
     const Mode tabModes[] = {NOTES, TODO, TIMER, MENU};
     String labels[] = {"Notes", "Tasks", "Timer", "Menu"};
     if (timer.active && !timer.finished && mode != TIMER) {
@@ -1484,18 +1517,47 @@ void drawNav() {
     const int16_t capH = FreeSans12pt7b.glyph['A' - FreeSans12pt7b.first].height;
     for (uint8_t i = 0; i < 4; i++) {
         const int16_t x = i * tabsW / 4, w = (i + 1) * tabsW / 4 - x;
-        const bool active = mode == tabModes[i] || (i == 3 && mode == LIGHT);
+        const bool active = mode == tabModes[i] || (i == 3 && mode == LIGHT) || (i == 0 && mode == NOTELIST);
         if (active) canvas.fillRoundRect(x + 6, y0 + 8, w - 12, NAV_H - 14, 8, ink());
         else if (i) canvas.drawFastVLine(x, y0 + 14, NAV_H - 26, ink());
         canvas.setTextColor(active ? paper() : ink());
-        canvas.setCursor(x + (w - textWidth(labels[i])) / 2, y0 + 2 + (NAV_H + capH) / 2);
+        // Tapping Notes while on Notes opens the saved notes: four dots say so.
+        const bool dots = i == 0 && noteActions;
+        const int16_t lx = x + (w - textWidth(labels[i])) / 2 - (dots ? 8 : 0);
+        canvas.setCursor(lx, y0 + 2 + (NAV_H + capH) / 2);
         canvas.print(labels[i]);
+        if (dots) {
+            const int16_t gx = lx + textWidth(labels[i]) + 9, gy = y0 + NAV_H / 2 - 5;
+            for (uint8_t d = 0; d < 4; d++) canvas.fillRect(gx + (d % 2) * 7, gy + (d / 2) * 7, 5, 5, active ? paper() : ink());
+        }
         canvas.setTextColor(ink());
         addHit(x, y0 - 10, w, NAV_H + 10, HIT_NAV, i);
     }
+    if (noteActions) {
+        const bool saved = currentNote != 0 && !noteFileStale;
+        const bool full = !currentNote && libraryCount >= MAX_NOTES;
+        const bool canSave = notes.length() > 0 && !saved && !full;
+        const int16_t sx = tabsW;
+        canvas.drawFastVLine(sx, y0 + 2, NAV_H - 2, ink());
+        const String label = full ? "Full" : saved ? "Saved" : "Save";
+        if (canSave) {
+            canvas.drawRoundRect(sx + 7, y0 + 9, actionW - 13, NAV_H - 16, 8, ink());
+            canvas.drawRoundRect(sx + 8, y0 + 10, actionW - 15, NAV_H - 18, 7, ink());
+            addHit(sx, y0 - 10, actionW, NAV_H + 10, HIT_NOTE_SAVE);
+        }
+        canvas.setCursor(sx + (actionW - textWidth(label)) / 2 + 1, y0 + 2 + (NAV_H + capH) / 2);
+        canvas.print(label);
+        // "+": drawn rather than typed, so it is the same weight at any size.
+        const int16_t px = tabsW + actionW;
+        canvas.drawFastVLine(px, y0 + 2, NAV_H - 2, ink());
+        const int16_t cx = px + actionW / 2, cy = y0 + NAV_H / 2 + 1;
+        canvas.fillRect(cx - 13, cy - 2, 26, 5, ink());
+        canvas.fillRect(cx - 2, cy - 13, 5, 26, ink());
+        addHit(px, y0 - 10, actionW, NAV_H + 10, HIT_NOTE_NEW);
+    }
     if (!scrollable) return;
     for (uint8_t k = 0; k < 2; k++) {
-        const int16_t x = tabsW + k * arrowW;
+        const int16_t x = W - 2 * arrowW + k * arrowW;
         const bool enabled = k == 0 ? canUp : canDown;
         canvas.drawFastVLine(x, y0 + 2, NAV_H - 2, ink());
         const int16_t cx = x + arrowW / 2, cy = y0 + NAV_H / 2 + 1, s = 13;
@@ -1604,6 +1666,72 @@ void drawTerminal() {
     }
 }
 
+// "Dec 7" for a saved note's tile. Empty if the clock wasn't set when it was saved.
+String noteDate(uint32_t epoch) {
+    if (!epoch) return String();
+    time_t t = (time_t)epoch + (time_t)tzOffsetMin * 60;
+    struct tm lt;
+    gmtime_r(&t, &lt);
+    return String(MONTH_NAMES[lt.tm_mon]) + " " + String(lt.tm_mday);
+}
+
+// The saved notes as tiles: "+" first, then each note, newest first. Tap one
+// to open it and carry on writing.
+void drawNoteList() {
+    canvas.setTextColor(ink());
+    canvas.setTextWrap(false);
+    const int16_t top = contentTop();
+    setFontBoth(&FreeSans12pt7b, 1);
+    canvas.setCursor(MARGIN_X, top + 20);
+    canvas.print("Saved notes");
+    drawRight(String((int)libraryCount) + " of " + String((int)MAX_NOTES), W - MARGIN_X, top + 20);
+
+    const int16_t gap = 14, cols = 4, rows = 2;
+    const int16_t gridTop = top + 36;
+    const int16_t tileW = (W - 2 * MARGIN_X - (cols - 1) * gap) / cols;
+    const int16_t tileH = (contentBottom() - gridTop - (rows - 1) * gap) / rows;
+    const uint8_t items = libraryCount + 1;  // the "+" tile is item 0
+    if (listFirst >= items) listFirst = 0;
+    static String lines[4];
+    setFontBoth(&FreeSans9pt7b, 1);
+    const int16_t lineH = FreeSans9pt7b.yAdvance;
+    for (uint8_t k = 0; k < TILES_PER_PAGE && listFirst + k < items; k++) {
+        const uint8_t item = listFirst + k;
+        const int16_t x = MARGIN_X + (k % cols) * (tileW + gap);
+        const int16_t y = gridTop + (k / cols) * (tileH + gap);
+        canvas.drawRoundRect(x, y, tileW, tileH, 12, ink());
+        canvas.drawRoundRect(x + 1, y + 1, tileW - 2, tileH - 2, 11, ink());
+        if (item == 0) {
+            const int16_t cx = x + tileW / 2, cy = y + tileH / 2 - 14;
+            canvas.fillRect(cx - 20, cy - 3, 40, 6, ink());
+            canvas.fillRect(cx - 3, cy - 20, 6, 40, ink());
+            const String label = "New note";
+            canvas.setCursor(x + (tileW - textWidth(label)) / 2, y + tileH - 18);
+            canvas.print(label);
+            addHit(x, y, tileW, tileH, HIT_NOTE_NEW);
+            continue;
+        }
+        const NoteInfo& n = library[item - 1];
+        const bool open = n.id == currentNote;
+        if (open) {
+            // The note that is on the page now gets a heavier frame.
+            canvas.drawRoundRect(x + 2, y + 2, tileW - 4, tileH - 4, 10, ink());
+            canvas.drawRoundRect(x + 3, y + 3, tileW - 6, tileH - 6, 9, ink());
+        }
+        const uint8_t count = wrapText(n.title, tileW - 26, lines, 4, false);
+        for (uint8_t i = 0; i < count; i++) {
+            canvas.setCursor(x + 13, y + 14 + lineH * 3 / 4 + i * lineH);
+            printText(lines[i]);
+        }
+        const String foot = open ? String("Open now") : noteDate(n.updated);
+        if (foot.length()) {
+            canvas.setCursor(x + 13, y + tileH - 14);
+            canvas.print(foot);
+        }
+        addHit(x, y, tileW, tileH, HIT_NOTE_OPEN, n.id);
+    }
+}
+
 void render() {
     hitCount = 0;
     canvas.fillScreen(paper());
@@ -1614,9 +1742,11 @@ void render() {
             if (notes.length() == 0 && !sleepingRender) {
                 canvas.setTextColor(ink());
                 setFontBoth(&FreeSans18pt7b, 1);
-                drawCentered("No notes yet", (contentTop() + contentBottom()) / 2 - 10);
+                drawCentered(libraryCount ? "New note" : "No notes yet", (contentTop() + contentBottom()) / 2 - 10);
                 setFontBoth(&FreeSans12pt7b, 1);
-                drawCentered(String("Type them at http://") + HOSTNAME + ".local", (contentTop() + contentBottom()) / 2 + 30);
+                drawCentered(libraryCount ? String("Type at http://") + HOSTNAME + ".local. Tap Notes for your saved notes."
+                                          : String("Type them at http://") + HOSTNAME + ".local",
+                             (contentTop() + contentBottom()) / 2 + 30);
             } else {
                 drawText(notes);
             }
@@ -1631,6 +1761,7 @@ void render() {
         case MENU: drawMenu(); break;
         case TOUCHTEST: drawTouchTest(); break;
         case LIGHT: drawLight(); break;
+        case NOTELIST: drawNoteList(); break;
     }
     if (navVisible()) drawNav();
     if (sleepingRender) hitCount = 0;
@@ -1695,6 +1826,7 @@ void holdPin(int8_t pin, uint8_t level) {
 [[noreturn]] void powerOff(const char* note = nullptr) {
     Serial.println("Powering off");
     if (notesUnsaved) saveNotes();
+    if (noteFileStale) saveCurrentNote();
     saveMode();
 
     // Leave the current page on screen with an "off" footer. E-ink keeps the
@@ -1759,15 +1891,189 @@ void holdPin(int8_t pin, uint8_t level) {
 // CONTENT
 // ============================================================================
 
+// ============================================================================
+// SAVED NOTES
+// ============================================================================
+
+String notePath(uint16_t id) { return String("/n") + String((unsigned)id) + ".txt"; }
+
+// The start of a note on one line, for its tile and for lists.
+String noteTitle(const String& text) {
+    String t;
+    t.reserve(96);
+    bool space = false;
+    for (unsigned i = 0; i < text.length() && t.length() < 90; i++) {
+        const char c = text[i];
+        if (c == '\n' || c == ' ' || c == '\t') {
+            space = t.length() > 0;
+            continue;
+        }
+        if (space) t += ' ';
+        space = false;
+        t += c;
+    }
+    return t;
+}
+
+int libraryIndex(uint16_t id) {
+    for (uint8_t i = 0; i < libraryCount; i++)
+        if (library[i].id == id) return i;
+    return -1;
+}
+
+void saveLibrary() {
+    if (!libraryReady) return;
+    JsonDocument doc;
+    doc["next"] = nextNoteId;
+    JsonArray arr = doc["notes"].to<JsonArray>();
+    for (uint8_t i = 0; i < libraryCount; i++) {
+        JsonObject o = arr.add<JsonObject>();
+        o["id"] = library[i].id;
+        o["u"] = library[i].updated;
+        o["n"] = library[i].chars;
+        o["t"] = library[i].title;
+    }
+    String out;
+    serializeJson(doc, out);
+    File f = LittleFS.open("/notes.json", "w");
+    if (!f) return;
+    f.print(out);
+    f.close();
+}
+
+void saveCurrentId() {
+    prefs.begin("x4term", false);
+    prefs.putShort("cur", (int16_t)currentNote);
+    prefs.end();
+}
+
+void loadLibrary() {
+    libraryCount = 0;
+    libraryReady = LittleFS.begin(true);  // true: set the storage up the first time
+    if (!libraryReady) {
+        currentNote = 0;
+        return;
+    }
+    File f = LittleFS.open("/notes.json", "r");
+    if (f) {
+        String json = f.readString();
+        f.close();
+        JsonDocument doc;
+        if (!deserializeJson(doc, json)) {
+            nextNoteId = doc["next"] | 1;
+            for (JsonObject o : doc["notes"].as<JsonArray>()) {
+                if (libraryCount >= MAX_NOTES) break;
+                NoteInfo& n = library[libraryCount];
+                n.id = o["id"] | 0;
+                n.updated = o["u"] | (uint32_t)0;
+                n.chars = o["n"] | 0;
+                n.title = String(o["t"] | "");
+                if (n.id) libraryCount++;
+            }
+        }
+    }
+    if (nextNoteId == 0) nextNoteId = 1;
+    if (currentNote && libraryIndex(currentNote) < 0) currentNote = 0;
+}
+
+// Puts the note being written into the saved notes: a new entry the first
+// time, the same entry after that. The newest is first in the list.
+bool saveCurrentNote() {
+    if (!libraryReady || notes.length() == 0) return false;
+    int at = currentNote ? libraryIndex(currentNote) : -1;
+    const bool fresh = at < 0;
+    if (fresh && libraryCount >= MAX_NOTES) return false;
+    const uint16_t id = fresh ? nextNoteId : currentNote;
+    File f = LittleFS.open(notePath(id), "w");
+    if (!f) return false;
+    f.print(notes);
+    f.close();
+    if (fresh) {
+        nextNoteId = nextNoteId >= 30000 ? 1 : nextNoteId + 1;
+        at = libraryCount++;
+        currentNote = id;
+        saveCurrentId();
+    }
+    NoteInfo info;
+    info.id = id;
+    info.updated = timeValid() ? (uint32_t)time(nullptr) : 0;
+    info.chars = notes.length();
+    info.title = noteTitle(notes);
+    for (int i = at; i > 0; i--) library[i] = library[i - 1];
+    library[0] = info;
+    noteFileStale = false;
+    saveLibrary();
+    return true;
+}
+
+// Whatever is on the page goes into the saved notes before it is replaced, so
+// starting or opening another note never throws text away.
+bool keepCurrentNote() {
+    if (notes.length() == 0) return true;
+    if (currentNote && !noteFileStale) return true;
+    return saveCurrentNote();
+}
+
+void swapNote(const String& text, uint16_t id) {
+    notes = text;
+    currentNote = id;
+    noteFileStale = false;
+    notesUnsaved = true;  // the page's own copy in NVS
+    notesChangedAt = millis();
+    scrollBack = 0;
+    noteRev++;
+    saveCurrentId();
+}
+
+// A blank page. false when the saved notes are full and the page couldn't be kept.
+bool startNewNote() {
+    if (!keepCurrentNote()) return false;
+    swapNote("", 0);
+    return true;
+}
+
+bool openNote(uint16_t id) {
+    if (libraryIndex(id) < 0) return false;
+    if (id == currentNote) return true;
+    if (!keepCurrentNote()) return false;
+    File f = LittleFS.open(notePath(id), "r");
+    if (!f) return false;
+    String text = f.readString();
+    f.close();
+    swapNote(text, id);
+    return true;
+}
+
+bool deleteNote(uint16_t id) {
+    const int at = libraryIndex(id);
+    if (at < 0) return false;
+    LittleFS.remove(notePath(id));
+    for (int i = at; i < libraryCount - 1; i++) library[i] = library[i + 1];
+    libraryCount--;
+    library[libraryCount] = NoteInfo();
+    saveLibrary();
+    if (id == currentNote) swapNote("", 0);
+    return true;
+}
+
 void setNotes(const String& t) {
     String clean = cleanText(t);
     if (clean.length() > MAX_SAVED_BYTES) clean = clean.substring(clean.length() - MAX_SAVED_BYTES);
     bool changed = clean != notes;
+    // Emptying the page lets go of a saved note rather than emptying it too.
+    // Its saved copy gets the last words first.
+    if (changed && clean.length() == 0 && currentNote) {
+        if (noteFileStale) saveCurrentNote();
+        currentNote = 0;
+        noteFileStale = false;
+        saveCurrentId();
+    }
     notes = clean;
     if (changed) {
         scrollBack = 0;
         notesUnsaved = true;
         notesChangedAt = millis();
+        if (currentNote) noteFileStale = true;  // an open saved note follows the page
     }
     if (mode != NOTES) {
         mode = NOTES;
@@ -1837,6 +2143,7 @@ void setMode(Mode m) {
     if (m == mode) return;
     scrollBack = 0;
     todoFirst = 0;
+    listFirst = 0;
     mode = m;
     saveMode();
     requestViewRedraw();
@@ -2007,6 +2314,11 @@ void handleStatus() {
     lj["on"] = light.on;
     lj["brightness"] = light.brightness;
     lj["warmth"] = light.warmth;
+    JsonObject nj = doc["note"].to<JsonObject>();
+    nj["id"] = currentNote;
+    nj["rev"] = noteRev;  // changes when the page is swapped for another note
+    nj["saved"] = currentNote != 0 && !noteFileStale;
+    nj["count"] = libraryCount;
     doc["rev"] = deviceRev;
     doc["todosRev"] = todosRev;
     doc["uptimeS"] = millis() / 1000;
@@ -2036,6 +2348,86 @@ void handleTextPost() {
 }
 
 void handleTextGet() { server.send(200, "text/plain; charset=utf-8", toUtf8(notes)); }
+
+// Saved notes.
+//   GET  /notes            {"current":3,"saved":true,"rev":5,"max":32,"notes":[{"id":3,"title":"...","updated":1765000000,"chars":120}]}
+//   POST /notes/save       keep the page in the saved notes
+//   POST /notes/new        keep the page, then start a blank one
+//   POST /notes/open?id=3  keep the page, then put note 3 on it
+//   POST /notes/delete?id=3
+// Each answers with the same JSON as GET /notes. GET /text is the page's text.
+void sendNotesJson(int code = 200) {
+    JsonDocument doc;
+    doc["current"] = currentNote;
+    doc["saved"] = currentNote != 0 && !noteFileStale;
+    doc["rev"] = noteRev;
+    doc["max"] = MAX_NOTES;
+    doc["ready"] = libraryReady;
+    JsonArray arr = doc["notes"].to<JsonArray>();
+    for (uint8_t i = 0; i < libraryCount; i++) {
+        JsonObject o = arr.add<JsonObject>();
+        o["id"] = library[i].id;
+        o["title"] = toUtf8(library[i].title);
+        o["updated"] = library[i].updated;
+        o["chars"] = library[i].chars;
+    }
+    String body;
+    serializeJson(doc, body);
+    server.send(code, "application/json", body);
+}
+
+// After the page was swapped from outside: show it.
+void showNotesPage() {
+    if (mode != NOTES) {
+        mode = NOTES;
+        saveMode();
+    }
+    requestViewRedraw();
+    lastFrameAt = millis();
+}
+
+void handleNotesGet() { sendNotesJson(); }
+
+void handleNotesSave() {
+    const bool ok = saveCurrentNote();
+    if (ok) requestRedraw();
+    sendNotesJson(ok || notes.length() == 0 ? 200 : 507);
+}
+
+void handleNotesNew() {
+    if (!startNewNote()) {
+        sendNotesJson(507);  // the saved notes are full
+        return;
+    }
+    showNotesPage();
+    sendNotesJson();
+}
+
+void handleNotesOpen() {
+    const uint16_t id = (uint16_t)server.arg("id").toInt();
+    if (libraryIndex(id) < 0) {
+        sendNotesJson(404);
+        return;
+    }
+    if (!openNote(id)) {
+        sendNotesJson(507);
+        return;
+    }
+    showNotesPage();
+    sendNotesJson();
+}
+
+void handleNotesDelete() {
+    const uint16_t id = (uint16_t)server.arg("id").toInt();
+    const bool wasOpen = id == currentNote;
+    if (!deleteNote(id)) {
+        sendNotesJson(404);
+        return;
+    }
+    if (wasOpen) showNotesPage();
+    else requestRedraw();
+    sendNotesJson();
+}
 
 void handleTodosGet() { server.send(200, "application/json", todosJson); }
 
@@ -2261,6 +2653,12 @@ void scrollBy(int dir) {
         if (dir > 0 && todoShownEnd < todoTotal) todoFirst = todoShownEnd;
         else if (dir < 0) todoFirst = todoFirst > shown ? todoFirst - shown : 0;
         if (todoFirst != before) requestRedraw();
+    } else if (mode == NOTELIST) {
+        const uint8_t items = libraryCount + 1;
+        uint8_t before = listFirst;
+        if (dir > 0 && listFirst + TILES_PER_PAGE < items) listFirst += TILES_PER_PAGE;
+        else if (dir < 0) listFirst = listFirst > TILES_PER_PAGE ? listFirst - TILES_PER_PAGE : 0;
+        if (listFirst != before) requestRedraw();
     }
 }
 
@@ -2345,11 +2743,28 @@ void onTap(float nx, float ny) {
                 if (h.arg == 3) {
                     if (mode == MENU) closeMenu();
                     else openMenu();  // from Light, goes back up to the menu
+                } else if (h.arg == 0 && mode == NOTES && libraryReady) {
+                    // Notes again: the saved notes. The page joins them first,
+                    // so what you were writing is there as a tile too.
+                    keepCurrentNote();
+                    setMode(NOTELIST);
                 } else {
                     goMode(h.arg == 0 ? NOTES : h.arg == 1 ? TODO : TIMER);
                 }
                 break;
             case HIT_SCROLL: scrollBy(h.arg == 0 ? -1 : 1); break;
+            case HIT_NOTE_SAVE:
+                if (saveCurrentNote()) requestRedraw();
+                break;
+            case HIT_NOTE_NEW:
+                if (startNewNote()) {
+                    if (mode == NOTES) requestViewRedraw();
+                    else setMode(NOTES);
+                }
+                break;
+            case HIT_NOTE_OPEN:
+                if (openNote(h.arg)) setMode(NOTES);
+                break;
             case HIT_LIGHT_TOGGLE: setLight(!light.on, -1, -1); break;
             case HIT_LIGHT_DOWN: setLight(true, light.on ? brightnessStep(light.brightness, -1) : light.brightness, -1); break;
             case HIT_LIGHT_UP: setLight(true, light.on ? brightnessStep(light.brightness, 1) : light.brightness, -1); break;
@@ -2613,6 +3028,11 @@ void startServer() {
     server.on("/frame", HTTP_POST, handleFrame);
     server.on("/text", HTTP_POST, handleTextPost);
     server.on("/text", HTTP_GET, handleTextGet);
+    server.on("/notes", HTTP_GET, handleNotesGet);
+    server.on("/notes/save", HTTP_POST, handleNotesSave);
+    server.on("/notes/new", HTTP_POST, handleNotesNew);
+    server.on("/notes/open", HTTP_POST, handleNotesOpen);
+    server.on("/notes/delete", HTTP_POST, handleNotesDelete);
     server.on("/todos", HTTP_GET, handleTodosGet);
     server.on("/todos", HTTP_POST, handleTodosPost);
     server.on("/view", HTTP_POST, handleView);
@@ -2829,6 +3249,9 @@ void loop() {
     if (batt.lowReads >= 2 && millis() > 120000) powerOff("Battery low  -  charge, then press power");
 
     if (notesUnsaved && millis() - notesChangedAt > 3000) saveNotes();
+    // An open saved note follows the page, on the same pause. If the write
+    // fails, stop trying until the note changes again.
+    if (noteFileStale && millis() - notesChangedAt > 3000 && !saveCurrentNote()) noteFileStale = false;
 
     if (millis() - lastWiFiCheck > WIFI_CHECK_INTERVAL) {
         lastWiFiCheck = millis();
