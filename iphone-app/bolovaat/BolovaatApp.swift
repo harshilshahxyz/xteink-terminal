@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct X4NotesApp: App {
+struct BolovaatApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()

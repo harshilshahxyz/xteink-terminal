@@ -1,6 +1,13 @@
 import SwiftUI
 import UIKit
 
+/// The bolovaat colours, the same ones the website uses.
+private enum Brand {
+    static let terracotta = Color(red: 0.722, green: 0.169, blue: 0.067)   // #B82B11
+    static let saffron = Color(red: 0.949, green: 0.604, blue: 0.141)      // #F29A24
+    static let espresso = Color(red: 0.176, green: 0.082, blue: 0.051)     // #2D150D
+}
+
 struct ContentView: View {
     @StateObject private var model = NoteModel()
     @Environment(\.scenePhase) private var scenePhase
@@ -27,7 +34,7 @@ struct ContentView: View {
                 }
                 micBar
             }
-            .navigationTitle("X4 Notes")
+            .navigationTitle("bolovaat")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -63,26 +70,47 @@ struct ContentView: View {
 
     // MARK: Reader status
 
+    /// The reader is optional. Until this phone has reached one, the row says so
+    /// calmly and offers to set one up; the full reason is in Settings.
     private var statusRow: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(statusColor)
-                .frame(width: 8, height: 8)
-            Text(statusText)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Spacer()
+        Button {
+            showSettings = true
+        } label: {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(statusColor)
+                    .frame(width: 8, height: 8)
+                Text(statusText)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                Spacer()
+                if !model.hasSeenReader && !model.isConnected {
+                    Text("Set up")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens reader settings")
     }
 
     private var statusText: String {
         switch model.link {
         case .checking:
-            return "Looking for the reader at \(model.host)"
+            if model.hasSeenReader {
+                return "Looking for the reader at \(model.host)"
+            }
+            return "Looking for an e-ink reader on this Wi-Fi"
         case .offline(let reason):
-            return "Can't reach the reader at \(model.host): \(reason)"
+            if model.hasSeenReader {
+                return "Can't reach the reader at \(model.host): \(reason)"
+            }
+            return "No e-ink reader connected. Your note stays on this iPhone."
         case .connected(let battery):
             if let battery {
                 return "Reader connected, battery \(battery)%"
@@ -94,7 +122,7 @@ struct ContentView: View {
     private var statusColor: Color {
         switch model.link {
         case .checking: return .gray
-        case .offline: return .red
+        case .offline: return model.hasSeenReader ? .orange : .gray
         case .connected: return .green
         }
     }
@@ -175,7 +203,7 @@ struct ContentView: View {
             } label: {
                 ZStack {
                     Circle()
-                        .fill(model.micState == .listening ? Color.red : Color.accentColor)
+                        .fill(model.micState == .listening ? Brand.saffron : Brand.terracotta)
                         .frame(width: 76, height: 76)
                     if micWorking {
                         ProgressView()
@@ -183,7 +211,7 @@ struct ContentView: View {
                     } else {
                         Image(systemName: model.micState == .listening ? "stop.fill" : "mic.fill")
                             .font(.system(size: 30, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(model.micState == .listening ? Brand.espresso : Color.white)
                     }
                 }
             }
@@ -219,6 +247,10 @@ struct SettingsSheet: View {
     @State private var host = ""
     @State private var confirmClear = false
 
+    private static let privacyURL = URL(string: "https://harshilshahxyz.github.io/bolovaat/privacy.html")!
+    private static let supportURL = URL(string: "https://harshilshahxyz.github.io/bolovaat/support.html")!
+    private static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+
     var body: some View {
         NavigationStack {
             Form {
@@ -228,10 +260,13 @@ struct SettingsSheet: View {
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
                         .onSubmit { model.setHost(host) }
+                    Text(model.linkDetail)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 } header: {
-                    Text("Reader address")
+                    Text("E-ink reader (optional)")
                 } footer: {
-                    Text("Usually x4pro.local. If that doesn't connect, use the number address the reader shows on its start screen, like 192.168.1.20.")
+                    Text("bolovaat can show your note on an Xteink X4 Pro reader running the X4 Pro Terminal firmware, on the same Wi-Fi as this iPhone. The address is usually x4pro.local. If that doesn't connect, use the number address the reader shows on its start screen, like 192.168.1.20.")
                 }
 
                 Section {
@@ -246,6 +281,16 @@ struct SettingsSheet: View {
                     }
                 } footer: {
                     Text("Clearing removes the note from this iPhone and from the reader.")
+                }
+
+                Section {
+                    Link("Privacy policy", destination: Self.privacyURL)
+                    Link("Help and support", destination: Self.supportURL)
+                    LabeledContent("Version", value: Self.version)
+                } header: {
+                    Text("About")
+                } footer: {
+                    Text("bolovaat doesn't collect your data. Speech is turned into text on this iPhone.")
                 }
             }
             .navigationTitle("Settings")

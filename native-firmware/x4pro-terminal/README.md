@@ -29,7 +29,7 @@ The X4 Pro is a different device from the original X4: it uses an ESP32-S3 inste
 - **Power off:** the current page stays on screen with an "Off" footer. E-ink needs no power to hold an image, so your to-do list stays readable while the reader sleeps. It also turns itself off at 3% battery.
 - **Text styles:** Sans, Serif or Mono (JetBrains Mono) in five sizes, plus Center (sign mode) and Invert. Settings are remembered.
 - **Frontlight:** brightness and warmth (cool white to warm), from **Menu → Light** on the reader, the **Light** panel on the page, or by holding the Home key to switch it on or off. Remembered across restarts, and always switched off when the reader turns off.
-- **Touchscreen:** a tab bar along the bottom (Notes, Tasks, Timer, Menu) with up/down arrows when there's more to scroll. Tap a task to check it off (the page updates within a few seconds), and tap timer presets and buttons. See [Touch](#touch).
+- **Touchscreen:** a tab bar along the bottom (Notes, Tasks, Timer, Menu) with up/down arrows when there's more to scroll. Tap a task to check it off (the page updates within a few seconds), and tap timer presets and buttons. See [Touch](#touch). Switching views (a tab tap, a swipe, the menu) uses a fast refresh instead of a full one, so the screen answers a touch right away; every sixth switch is a full refresh to clear ghosting.
 
 **On the page** (http://x4pro.local, or the IP address shown on the reader)
 - **Notes** tab: type and it streams to the reader.
@@ -222,7 +222,7 @@ The reader still joins Wi-Fi at startup; Bluetooth runs alongside it.
 - **`could not open port … usbmodemXXXX`.** `XXXX` is a placeholder. Use the real name from `ls /dev/cu.*`.
 
 - **The screen stays blank after flashing.** Run `pio device monitor` and look for the `Display:` line, which names the detected controller. Open an issue and include it.
-- **Ghosting or faint text.** Press Right or **Full refresh**. The reader also does a full refresh automatically every 40 updates.
+- **Ghosting or faint text.** Press Right or **Full refresh**. The reader also does a full refresh automatically every 40 updates, and on every sixth change of view.
 - **The time is wrong.** Open the page once; it sets the clock and time zone. After daylight saving changes, open the page again to update the offset.
 - **The battery shows unknown.** The fuel gauge needs a moment after the first boot. Check again a minute later.
 - **`x4pro.local` doesn't load.** Some networks block `.local` names. Use the IP address instead: hold Left on the reader to show it.
