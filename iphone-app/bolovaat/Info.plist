@@ -2,16 +2,18 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>X4 Notes sends your note to your e-ink reader over your Wi-Fi network.</string>
+	<string>bolovaat uses your Wi-Fi network to find your e-ink reader and send it your note.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>X4 Notes listens while you dictate a note. The audio stays on this iPhone.</string>
+	<string>bolovaat listens while you dictate a note. The audio stays on this iPhone.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>X4 Notes turns what you say into text on this iPhone.</string>
+	<string>bolovaat turns what you say into text on this iPhone.</string>
 </dict>
 </plist>

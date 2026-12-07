@@ -57,10 +57,14 @@ final class NoteModel: ObservableObject {
     @Published var link: Link = .checking
     @Published var micState: Dictation.State = .idle
     @Published var problem: String?
+    /// True once this phone has reached a reader at least once. Until then the
+    /// app is a plain dictation notepad, and "no reader" is not shown as a fault.
+    @Published private(set) var hasSeenReader = false
 
     private enum Keys {
         static let host = "readerHost"
         static let note = "note"
+        static let seenReader = "seenReader"
     }
 
     private let defaults = UserDefaults.standard
@@ -79,6 +83,7 @@ final class NoteModel: ObservableObject {
             host = saved
             client = ReaderClient(host: saved)
         }
+        hasSeenReader = defaults.bool(forKey: Keys.seenReader)
         loading = true
         note = defaults.string(forKey: Keys.note) ?? ""
         loading = false
@@ -91,9 +96,24 @@ final class NoteModel: ObservableObject {
 
     // MARK: Reader link
 
-    private var isConnected: Bool {
+    var isConnected: Bool {
         if case .connected = link { return true }
         return false
+    }
+
+    /// The reader's state spelled out, for Settings.
+    var linkDetail: String {
+        switch link {
+        case .checking:
+            return "Looking for the reader at \(host)"
+        case .offline(let reason):
+            return "Can't reach the reader at \(host): \(reason)"
+        case .connected(let battery):
+            if let battery {
+                return "Connected, battery \(battery)%"
+            }
+            return "Connected"
+        }
     }
 
     /// Keeps checking on the reader for as long as the main screen is up.
@@ -115,6 +135,10 @@ final class NoteModel: ObservableObject {
             }
             link = .connected(battery: battery)
             readerDrawsAccents = status.accents == true
+            if !hasSeenReader {
+                hasSeenReader = true
+                defaults.set(true, forKey: Keys.seenReader)
+            }
             if !wasConnected {
                 if unsent {
                     push()                      // the reader missed something while it was away

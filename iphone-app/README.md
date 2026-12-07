@@ -1,4 +1,7 @@
-# X4 Notes (iPhone)
+# bolovaat (iPhone)
+
+The iPhone app for [bolovaat](https://bolovaat.com/). It was
+called X4 Notes until December 2026.
 
 Talk into your iPhone and the words show up on an X4 Pro running the
 [X4 Pro Terminal firmware](../native-firmware/x4pro-terminal/). The phone does
@@ -23,8 +26,11 @@ so expect fixes there.
   when it first finds the reader, it loads the reader's saved note.
 - If the reader drops off Wi-Fi, the phone keeps the note and sends the latest
   version when the reader is back.
-- Settings (gear): reader address, replace the phone's note with the reader's,
-  clear the note in both places.
+- A reader is optional. Without one the note stays on the phone, and the status
+  line at the top offers to set a reader up.
+- Settings (gear): reader address and why it can't be reached, replace the
+  phone's note with the reader's, clear the note in both places, and links to
+  the privacy policy and support page.
 
 Not in v1:
 
@@ -39,11 +45,11 @@ Not in v1:
 You need Xcode (the current one needs macOS Tahoe 26.6 or later) and an iPhone
 on iOS 26 or later.
 
-1. Open `X4Notes.xcodeproj` in Xcode.
-2. In the left sidebar click the blue **X4Notes** project icon, pick the
-   **X4Notes** target, then the **Signing & Capabilities** tab. Choose your
+1. Open `bolovaat.xcodeproj` in Xcode.
+2. In the left sidebar click the blue **bolovaat** project icon, pick the
+   **bolovaat** target, then the **Signing & Capabilities** tab. Choose your
    **Team**. If Xcode complains about the bundle identifier, change
-   `io.github.harshilshahxyz.X4Notes` to anything unique to you.
+   `com.bolovaat.app` to anything unique to you.
 3. Plug the iPhone in with a cable and unlock it. The first time, the phone asks
    you to trust the Mac and to turn on **Developer Mode** (Settings > Privacy &
    Security > Developer Mode), which restarts it.
@@ -53,8 +59,9 @@ on iOS 26 or later.
    first time you tap the mic, iOS downloads the speech model for your language,
    which can take a minute.
 
-The phone and the reader have to be on the same Wi-Fi. The status line at the
-top of the app turns green when it finds the reader at `x4pro.local`.
+The phone and the reader have to be on the same Wi-Fi. The dot in the status
+line at the top of the app turns green when it finds the reader at
+`x4pro.local`.
 
 ## How it talks to the reader
 
@@ -81,16 +88,29 @@ no change:
 
 | File | What |
 |---|---|
-| `X4Notes/Dictation.swift` | Microphone and on-device speech-to-text |
-| `X4Notes/ReaderClient.swift` | The HTTP calls to the reader |
-| `X4Notes/ReaderText.swift` | Shaping text into what the reader's fonts can show |
-| `X4Notes/NoteModel.swift` | The note, the link to the reader, and when to send |
-| `X4Notes/ContentView.swift` | The screen and the settings sheet |
-| `X4Notes/Info.plist` | Permission messages, and permission to use plain HTTP on the local network |
+| `bolovaat/Dictation.swift` | Microphone and on-device speech-to-text |
+| `bolovaat/ReaderClient.swift` | The HTTP calls to the reader |
+| `bolovaat/ReaderText.swift` | Shaping text into what the reader's fonts can show |
+| `bolovaat/NoteModel.swift` | The note, the link to the reader, and when to send |
+| `bolovaat/ContentView.swift` | The screen and the settings sheet |
+| `bolovaat/Info.plist` | Permission messages, permission to use plain HTTP on the local network, and the export-compliance answer (no encryption of its own) |
+| `bolovaat/Assets.xcassets` | The app icon and the accent colour |
+| `bolovaat/PrivacyInfo.xcprivacy` | Apple's privacy manifest: no tracking, no data collected, and the app's own saved settings |
+
+## App Store
+
+The app is not on the App Store yet. These are the two public pages a listing
+needs, and the app links to both from Settings:
+
+- Privacy policy: <https://bolovaat.com/privacy.html>
+- Support: <https://bolovaat.com/support.html>
+
+If the app changes what it does with data, change the privacy page, its date,
+and `PrivacyInfo.xcprivacy` together.
 
 ## If something goes wrong
 
-- **"Can't reach the reader".** The status line says why. "No answer" usually
+- **"Can't reach the reader".** Settings (the gear) says why. "No answer" usually
   means the reader is off or asleep: press its power button. Otherwise check
   both are on the same Wi-Fi, and that the app is allowed under Settings >
   Privacy & Security > Local Network. If `x4pro.local` still doesn't work, put

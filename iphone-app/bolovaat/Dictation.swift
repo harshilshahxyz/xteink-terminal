@@ -27,7 +27,7 @@ final class Dictation {
         var errorDescription: String? {
             switch self {
             case .micDenied:
-                return "Microphone access is off. Turn it on in Settings > Apps > X4 Notes."
+                return "Microphone access is off. Turn it on in Settings > Apps > bolovaat."
             case .unsupportedDevice:
                 #if targetEnvironment(simulator)
                 return "The simulator has no speech-to-text. Run the app on your iPhone to use the mic."
