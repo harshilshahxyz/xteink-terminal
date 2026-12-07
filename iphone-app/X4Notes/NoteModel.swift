@@ -44,7 +44,7 @@ final class NoteModel: ObservableObject {
     enum Link: Equatable {
         case checking
         case connected(battery: Int?)
-        case offline
+        case offline(reason: String)
     }
 
     /// Settled text: typed, or finished phrases from dictation.
@@ -123,7 +123,33 @@ final class NoteModel: ObservableObject {
                 }
             }
         } catch {
-            link = .offline
+            link = .offline(reason: Self.reason(for: error))
+        }
+    }
+
+    /// A short, plain reason the reader could not be reached.
+    static func reason(for error: Error) -> String {
+        if let readerError = error as? ReaderError {
+            return readerError.errorDescription ?? "it gave an unexpected answer"
+        }
+        guard let urlError = error as? URLError else {
+            return error.localizedDescription
+        }
+        switch urlError.code {
+        case .cannotFindHost, .dnsLookupFailed:
+            return "nothing on this Wi-Fi answers to that name"
+        case .timedOut:
+            return "no answer"
+        case .cannotConnectToHost:
+            return "found it, but it refused the connection"
+        case .networkConnectionLost:
+            return "the connection dropped"
+        case .notConnectedToInternet:
+            return "no network, or Local Network access is off for this app"
+        case .appTransportSecurityRequiresSecureConnection:
+            return "iOS blocked the plain HTTP connection"
+        default:
+            return urlError.localizedDescription
         }
     }
 
@@ -170,7 +196,9 @@ final class NoteModel: ObservableObject {
             Task { await dictation.start() }
         case .listening:
             Task { await dictation.stop() }
-        case .preparing, .stopping:
+        case .preparing:
+            dictation.cancelStart()
+        case .stopping:
             break
         }
     }
@@ -238,15 +266,15 @@ final class NoteModel: ObservableObject {
         let client = self.client
         let accents = readerDrawsAccents
         Task { [weak self] in
-            var delivered = true
+            var failure: Error?
             do {
                 try await client.setNote(text, accents: accents)
             } catch {
-                delivered = false
+                failure = error
             }
             guard let self else { return }
             self.sending = false
-            if delivered {
+            if failure == nil {
                 if self.pending == nil {
                     self.unsent = false
                 } else {
@@ -255,7 +283,9 @@ final class NoteModel: ObservableObject {
             } else {
                 // Leave `unsent` set; refresh() sends the latest text when the reader is back.
                 self.pending = nil
-                self.link = .offline
+                if let failure {
+                    self.link = .offline(reason: Self.reason(for: failure))
+                }
             }
         }
     }

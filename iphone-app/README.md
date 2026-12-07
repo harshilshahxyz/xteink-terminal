@@ -6,15 +6,18 @@ the speech-to-text itself (Apple's on-device `SpeechAnalyzer`, iOS 26 and
 later), so there is no computer in the loop and no cloud account. A microphone
 plugged into the phone, like a clip-on lavalier, is used automatically.
 
-**Status: v1, written but not yet built.** The code was written without a Mac
-toolchain, so it has not been compiled or run on a phone yet. Expect a round of
-small fixes on the first build.
+**Status: early (v1).** It builds and runs, and typed notes reach the reader;
+that was checked in the iOS Simulator against a real X4 Pro. Dictation has not
+been tested on a real iPhone yet, and the simulator can't run the speech model,
+so expect fixes there.
 
 ## What v1 does
 
 - One note, shown on the phone and mirrored to the reader's **Notes** screen.
 - Tap the mic and talk. The phrase still being worked out is gray; it turns
   solid once it settles. Tap again to stop.
+- It uses Apple's newer speech model where the phone supports it, and the one
+  behind keyboard dictation on older phones.
 - Type or edit the note by hand when the mic is off. Edits go to the reader too.
 - The note is kept on the phone between launches. If the phone's note is empty
   when it first finds the reader, it loads the reader's saved note.
@@ -87,17 +90,16 @@ no change:
 
 ## If something goes wrong
 
-- **Xcode won't open the project.** Make a new project instead: File > New >
-  Project > iOS > App, name it `X4Notes`, interface SwiftUI. Delete the two
-  Swift files Xcode created, drag in the six `.swift` files from `X4Notes/`, and
-  copy the four keys from `X4Notes/Info.plist` into the target's **Info** tab.
-- **Build errors.** This code has never met a compiler, so a wrong API name or
-  two is likely. Copy the red error lines out of Xcode; each one names the file
-  and line to fix.
-- **"Can't reach the reader".** Check both are on the same Wi-Fi, and that the
-  app is allowed under Settings > Privacy & Security > Local Network. If
-  `x4pro.local` still doesn't work, put the number address from the reader's
-  start screen into the app's settings.
+- **"Can't reach the reader".** The status line says why. "No answer" usually
+  means the reader is off or asleep: press its power button. Otherwise check
+  both are on the same Wi-Fi, and that the app is allowed under Settings >
+  Privacy & Security > Local Network. If `x4pro.local` still doesn't work, put
+  the number address from the reader's start screen into the app's settings.
+- **The mic stays on "Getting ready".** The first time, iOS downloads the speech
+  model, which can take a minute. Tap the button again to cancel. In the iOS
+  Simulator this step never finishes; use a real iPhone for dictation.
+- **Accented letters arrive without their accents.** The reader is on older
+  firmware. Update it and they show properly.
 - **The mic reports a speech-to-text permission error.** The app asks for the
   microphone only. If iOS also wants Speech Recognition permission, call
   `SFSpeechRecognizer.requestAuthorization` at the top of `Dictation.start()`.
