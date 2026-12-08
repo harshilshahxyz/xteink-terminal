@@ -45,6 +45,28 @@ jobs:
           B=native-firmware/x4pro-terminal/firmware/.pio/build/x4pro
           cp $B/firmware.factory.bin dist/x4pro-terminal-factory.bin
           cp $B/firmware.bin dist/x4pro-terminal-app.bin
+          # The pieces of the factory image, for the web installer. It writes
+          # them one by one so the settings area between them (NVS: Wi-Fi, the
+          # note, tasks, settings) is left alone on an update.
+          cp $B/bootloader.bin dist/x4pro-terminal-bootloader.bin
+          cp $B/partitions.bin dist/x4pro-terminal-partitions.bin
+          cp "$(find ~/.platformio/packages -name boot_app0.bin | head -n 1)" dist/x4pro-terminal-boot_app0.bin
+          ls -l dist
+      - name: Check the pieces against the factory image
+        run: |
+          python3 - <<'PY'
+          # Each piece must be exactly what the factory image has at its offset,
+          # and nothing but blank flash may sit in the settings area.
+          d = "dist/x4pro-terminal-"
+          factory = open(d + "factory.bin", "rb").read()
+          for name, at in (("bootloader", 0x0), ("partitions", 0x8000), ("boot_app0", 0xE000), ("app", 0x10000)):
+              piece = open(d + name + ".bin", "rb").read()
+              assert factory[at:at + len(piece)] == piece, name + " differs from the factory image at " + hex(at)
+              print(name, hex(at), len(piece), "bytes: matches")
+          assert set(factory[0x9000:0xE000]) == {0xFF}, "the factory image has data in the settings area"
+          assert len(factory) == 0x10000 + len(open(d + "app.bin", "rb").read()), "the factory image has something after the app"
+          print("settings area 0x9000-0xDFFF: blank in the factory image, and not written by the installer")
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: x4pro-terminal-firmware
@@ -79,7 +101,11 @@ jobs:
         run: |
           mkdir site
           cp -r web-installer/. site/
-          cp dist/x4pro-terminal-factory.bin site/
+          # Four pieces, not the one factory image: flashing that image from
+          # offset 0 also overwrote the settings area (0x9000 to 0xDFFF) with
+          # blanks, so every update lost Wi-Fi, the note, tasks and settings.
+          cp dist/x4pro-terminal-bootloader.bin dist/x4pro-terminal-partitions.bin \
+             dist/x4pro-terminal-boot_app0.bin dist/x4pro-terminal-app.bin site/
           VERSION="$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"
           cat > site/manifest.json <<EOF
           {
@@ -89,7 +115,12 @@ jobs:
             "builds": [
               {
                 "chipFamily": "ESP32-S3",
-                "parts": [{ "path": "x4pro-terminal-factory.bin", "offset": 0 }]
+                "parts": [
+                  { "path": "x4pro-terminal-bootloader.bin", "offset": 0 },
+                  { "path": "x4pro-terminal-partitions.bin", "offset": 32768 },
+                  { "path": "x4pro-terminal-boot_app0.bin", "offset": 57344 },
+                  { "path": "x4pro-terminal-app.bin", "offset": 65536 }
+                ]
               }
             ]
           }
