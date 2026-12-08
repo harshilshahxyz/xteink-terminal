@@ -274,7 +274,11 @@ struct Timer {
     String label;
 } timer;
 Mode modeBeforeTimer = NOTES;
-int lastTimerSecond = -1;
+int lastTimerSecond = -1;  // what the digits last showed: seconds left, or minus the minutes left (-2 and below)
+// Show the seconds only for the last N minutes of a countdown. Before that the
+// digits are whole minutes, so the screen changes once a minute. 0 = always.
+const uint8_t TIMER_SECONDS_LAST_MAX = 99;
+uint8_t timerSecondsLast = 0;
 
 struct Todo {
     String text;
@@ -356,6 +360,7 @@ void loadState() {
     style.nav = prefs.getBool("nav", true);
     tzOffsetMin = prefs.getShort("tz", 0);
     clock24 = prefs.getBool("clock24", false);
+    timerSecondsLast = min<uint8_t>(prefs.getUChar("tsecs", 0), TIMER_SECONDS_LAST_MAX);
     notes = prefs.getString("notes", "");
     currentNote = (uint16_t)prefs.getShort("cur", 0);
     String tj = prefs.getString("todos", "[]");
@@ -446,6 +451,12 @@ void saveTime() {
     prefs.begin("x4term", false);
     prefs.putShort("tz", tzOffsetMin);
     prefs.putBool("clock24", clock24);
+    prefs.end();
+}
+
+void saveTimerPrefs() {
+    prefs.begin("x4term", false);
+    prefs.putUChar("tsecs", timerSecondsLast);
     prefs.end();
 }
 
@@ -1320,6 +1331,14 @@ uint32_t timerRemainingMs() {
     return left > 0 ? (uint32_t)left : 0;
 }
 
+// True while the digits show whole minutes only (see timerSecondsLast).
+bool timerMinutesOnly(uint32_t leftMs) {
+    return timerSecondsLast > 0 && leftMs > timerSecondsLast * 60000UL;
+}
+
+// Minutes left, rounded up, as on the Timer tab: "4" until exactly 3:00 is left.
+uint32_t timerMinutesLeft(uint32_t leftMs) { return (leftMs + 59999) / 60000; }
+
 String formatDuration(uint32_t ms) {
     uint32_t s = (ms + 999) / 1000;  // round up so it shows 0:00 only at the end
     char buf[16];
@@ -1395,8 +1414,20 @@ void drawTimer() {
     // Big digits: JetBrains Mono Bold at 72 pt, drawn at native size so edges stay crisp.
     // Tapping them pauses or resumes.
     setFontBoth(&JetBrainsMonoDigits72pt, 1);
-    String digits = formatDuration(left);
-    drawCentered(digits, top + 175);
+    if (timerMinutesOnly(left)) {
+        // Whole minutes with a small "min" after them, centered as a pair.
+        const String digits = String(timerMinutesLeft(left)), unit = "min";
+        const int16_t wd = textWidth(digits), unitGap = 10;
+        setFontBoth(&FreeSans24pt7b, 1);
+        const int16_t x0 = (W - (wd + unitGap + textWidth(unit))) / 2;
+        canvas.setCursor(x0 + wd + unitGap, top + 175);
+        printText(unit);
+        setFontBoth(&JetBrainsMonoDigits72pt, 1);
+        canvas.setCursor(x0, top + 175);
+        printText(digits);
+    } else {
+        drawCentered(formatDuration(left), top + 175);
+    }
     addHit(MARGIN_X, top + 70, W - 2 * MARGIN_X, 120, HIT_TIMER_TOGGLE);
 
     // Progress bar
@@ -1872,8 +1903,9 @@ bool pushCanvas(bool full, bool async) {
 void updateDisplay() {
     if (!displayReady || !dirty) return;
     if (display.refreshBusy()) return;
-    // The timer redraws every second; clear ghosting every few minutes, not every 40 s.
-    const uint16_t fullEvery = mode == TIMER ? 240 : FULL_REFRESH_EVERY;
+    // While the timer redraws every second, clear ghosting every few minutes, not every 40 s.
+    const bool everySecond = mode == TIMER && !timerMinutesOnly(timerRemainingMs());
+    const uint16_t fullEvery = everySecond ? 240 : FULL_REFRESH_EVERY;
     bool full = fullRefreshNeeded || fastCount >= fullEvery;
     render();
     if (!pushCanvas(full, true)) return;
@@ -2427,6 +2459,7 @@ void handleStatus() {
     tm["remainingMs"] = timerRemainingMs();
     tm["totalMs"] = timer.totalMs;
     tm["label"] = toUtf8(timer.label);
+    tm["secondsLast"] = timerSecondsLast;
     JsonObject tc = doc["touch"].to<JsonObject>();
     tc["present"] = touchPresent;
     tc["wake"] = touchCfg.wake;
@@ -2678,7 +2711,8 @@ void cancelTimer() {
 }
 
 // POST /timer {"action":"start","seconds":1500,"label":"Focus"} | {"action":"pause"} |
-//             {"action":"resume"} | {"action":"cancel"} | {"action":"add","seconds":60}
+//             {"action":"resume"} | {"action":"cancel"} | {"action":"add","seconds":60} |
+//             {"action":"seconds","last":3}  (seconds only for the last 3 minutes; 0 = always)
 void handleTimer() {
     JsonDocument doc;
     if (!readJsonBody(doc)) return;
@@ -2696,6 +2730,15 @@ void handleTimer() {
         addToTimer((doc["seconds"] | 60) * 1000UL);
     } else if (action == "cancel") {
         cancelTimer();
+    } else if (action == "seconds") {
+        if (!doc["last"].is<int>()) {
+            server.send(400, "text/plain", "last must be a number of minutes, 0 for always\n");
+            return;
+        }
+        timerSecondsLast = constrain(doc["last"].as<int>(), 0, (int)TIMER_SECONDS_LAST_MAX);
+        saveTimerPrefs();
+        lastTimerSecond = -1;
+        if (mode == TIMER && timer.active && !timer.finished) requestRedraw();
     } else {
         server.send(400, "text/plain", "Unknown action\n");
         return;
@@ -3338,7 +3381,8 @@ void loop() {
         if (style.statusBar) requestRedraw();
     }
 
-    // Timer tick: redraw once a second while counting, and finish at zero.
+    // Timer tick: redraw when the digits change (each second, or each minute
+    // while only minutes are showing), and finish at zero.
     if (timer.active && timer.running) {
         uint32_t left = timerRemainingMs();
         if (left == 0) {
@@ -3351,9 +3395,9 @@ void loop() {
             }
             requestRedraw(true);
         } else if (mode == TIMER) {
-            int sec = (int)((left + 999) / 1000);
-            if (sec != lastTimerSecond) {
-                lastTimerSecond = sec;
+            int shown = timerMinutesOnly(left) ? -(int)timerMinutesLeft(left) : (int)((left + 999) / 1000);
+            if (shown != lastTimerSecond) {
+                lastTimerSecond = shown;
                 requestRedraw();
             }
         } else if (navVisible() && (int)((left + 59999) / 60000) != lastNavTimerMin) {

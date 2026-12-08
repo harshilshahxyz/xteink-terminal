@@ -35,7 +35,7 @@ The X4 Pro is a different device from the original X4: it uses an ESP32-S3 inste
 **On the page** (http://x4pro.local, or the IP address shown on the reader)
 - **Notes** tab: type and it streams to the reader. **Save** and **New note** under the box do what the reader's own buttons do, and the saved notes are listed there to open or delete.
 - **Tasks** tab: add, check off, edit, drag to reorder, and clear completed tasks.
-- **Timer** tab: presets (5, 15, 25, 50 min) or a custom length, an optional label, and pause, +1 min and cancel.
+- **Timer** tab: presets (5, 15, 25, 50 min) or a custom length, an optional label, and pause, +1 min and cancel. **Show seconds only for the last N min** keeps the reader on whole minutes until the end: set to 3, a 25-minute timer shows `25 min` down to `4 min`, then counts `3:00`, `2:59` and so on. The screen then changes once a minute instead of once a second. Leave it empty to show seconds the whole time.
 - **Python** tab: write Python and run it. The editor indents like a code editor: Enter keeps the indentation (one level in after a colon, one out after `return`), Tab and Shift+Tab move whole selected lines, Backspace removes a level, and guides show each level. It runs in your browser (Pyodide, downloaded on the first run, so it needs internet), and the code and output appear on the reader.
 - **Reader mirror:** the sidebar shows the exact image on the e-ink screen, sent by the reader itself.
 - **Ask** tab: ask Claude, or any model on OpenRouter, optionally with web search and with your notes and tasks as context. It uses your own API key, called straight from your browser, so the reader never sees it.
@@ -201,7 +201,7 @@ native-firmware/x4pro-terminal/test/host/run.sh
 | POST | `/style` | `{"font":"serif","size":"l","center":false,"invert":false,"statusBar":true}` | Text style. Send any subset of fields. Saved. |
 | POST | `/time` | `{"epoch":1795870000,"offset":-300,"clock24":false}` | Sets the clock and the UTC offset in minutes. The page sends this automatically. |
 | POST | `/frame` | `{"cols":56,"rows":["..."],"cursor":[x,y]}` | Terminal frame (the original bridge protocol) |
-| POST | `/timer` | `{"action":"start","seconds":1500,"label":"Focus"}` | Starts a countdown. Other actions: `pause`, `resume`, `cancel`, and `add` with `seconds`. |
+| POST | `/timer` | `{"action":"start","seconds":1500,"label":"Focus"}` | Starts a countdown. Other actions: `pause`, `resume`, `cancel`, and `add` with `seconds`. `{"action":"seconds","last":3}` shows seconds only for the last 3 minutes (0 to 99; 0 shows them the whole time). The setting is saved on the reader and is in `/status` as `timer.secondsLast`. |
 | GET | `/screen.bmp` | | The current screen as a 1-bit 800 × 480 BMP (the reader mirror) |
 | POST | `/refresh` | | Full refresh |
 | POST | `/power/off` | | Turns off. Press the power button to wake. |

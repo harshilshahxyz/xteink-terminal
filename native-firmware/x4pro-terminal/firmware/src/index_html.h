@@ -119,6 +119,9 @@ kbd{font:12px var(--mono);opacity:.6;margin-left:8px}
 .timer-form input{border:1px solid var(--strong);background:transparent;padding:8px 10px;font-size:14px}
 .timer-form #tMin{width:90px}.timer-form #tLabel{width:200px}
 .timer-ctl{display:flex;gap:8px;margin-top:26px}
+.timer-opt{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:30px;font-size:14.5px}
+.timer-opt input{width:64px;border:1px solid var(--strong);background:transparent;padding:6px 8px;font-size:14px}
+.timer-opt small{flex-basis:100%;color:var(--mute);font-size:13.5px}
 
 /* Python */
 .code-wrap{position:relative;flex:none}
@@ -261,6 +264,12 @@ details[open] summary svg{transform:rotate(180deg)}
      <input id="tLabel" maxlength="40" placeholder="Label (optional)">
      <button class="btn solid" type="submit">Start</button>
     </form>
+   </div>
+   <div class="timer-opt">
+    <label for="tSecs">Show seconds only for the last</label>
+    <input id="tSecs" type="number" min="1" max="99" step="1" inputmode="numeric" placeholder="-">
+    <span>min</span>
+    <small>Until then the reader shows whole minutes and changes once a minute. Leave it empty to show seconds the whole time.</small>
    </div>
    <div style="flex:1"></div>
    <div class="foot"><span>On the reader: Right pauses, hold Left to cancel</span></div>
@@ -760,13 +769,14 @@ function paintTimer(){
  $('#tPause').textContent=t.running?'Pause':'Resume';
  $('#tSub').textContent=t.finished?'Done. Start another or press Right on the reader.':t.running?'Ends at '+new Date(Date.now()+left).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'Paused';
 }
-function setTimerState(t){tState=t||null;tAt=Date.now();paintTimer()}
+function setTimerState(t){tState=t||null;tAt=Date.now();paintTimer();const i=$('#tSecs');if(t&&document.activeElement!==i)i.value=t.secondsLast||''}
 async function timerCmd(body){try{const r=await json('/timer',body);showStatus(await r.json());refreshMirror()}catch(e){status('Offline','bad')}}
 $$('.presets .btn').forEach(b=>b.onclick=()=>timerCmd({action:'start',seconds:b.dataset.m*60,label:$('#tLabel').value.trim()}));
 $('#tForm').onsubmit=e=>{e.preventDefault();const m=parseFloat($('#tMin').value);if(m>0)timerCmd({action:'start',seconds:Math.round(m*60),label:$('#tLabel').value.trim()})};
 $('#tPause').onclick=()=>timerCmd({action:tState&&tState.running?'pause':'resume'});
 $('#tAdd').onclick=()=>timerCmd({action:'add',seconds:60});
 $('#tCancel').onclick=()=>timerCmd({action:'cancel'});
+$('#tSecs').onchange=e=>timerCmd({action:'seconds',last:Math.max(0,Math.min(99,parseInt(e.target.value,10)||0))});
 setInterval(()=>{if(tState&&tState.active&&tState.running)paintTimer();if(tState&&tState.running&&timerLeft()===0)setTimeout(refreshStatus,800)},250);
 
 // ---------- Python (Pyodide in this browser; output mirrored to the reader) ----------

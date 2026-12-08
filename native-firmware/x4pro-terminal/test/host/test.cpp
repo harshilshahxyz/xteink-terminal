@@ -136,6 +136,49 @@ int main() {
     dump("11-timer-done");
     post(handleTimer, R"({"action":"cancel"})"); assert(!timer.active && mode == NOTES);
 
+    // Seconds only for the last N minutes: whole minutes until then, one redraw a minute.
+    post(handleTimer, R"({"action":"seconds"})"); assert(server.lastCode == 400 && timerSecondsLast == 0);
+    post(handleTimer, R"({"action":"seconds","last":500})"); assert(timerSecondsLast == 99);  // clamped
+    post(handleTimer, R"({"action":"seconds","last":3})");
+    assert(server.lastCode == 200 && timerSecondsLast == 3 && server.lastBody.indexOf("\"secondsLast\":3") >= 0);
+    timerSecondsLast = 0; loadState(); assert(timerSecondsLast == 3);  // saved on the reader
+    post(handleView, R"({"view":"notes"})");
+    post(handleStyle, R"({"statusBar":false})");  // no clock tick, so only the timer redraws below
+    post(handleTimer, R"({"action":"start","seconds":1500,"label":"Focus"})");
+    loop();
+    assert(timerMinutesOnly(timerRemainingMs()) && timerMinutesLeft(timerRemainingMs()) == 25);
+    int drawn = display.refreshes;
+    for (int i = 0; i < 59; i++) { fakeMs += 1000; loop(); }  // 24:01 left: still "25 min"
+    assert(display.refreshes == drawn);
+    fakeMs += 1000; loop();  // 24:00 left: "24 min"
+    assert(display.refreshes == drawn + 1 && timerMinutesLeft(timerRemainingMs()) == 24);
+    fakeMs += 203000; loop();  // 20:37 left, as in 9-timer-running
+    post(handleStyle, R"({"statusBar":true})");
+    dump("9b-timer-minutes-only");
+    post(handleStyle, R"({"statusBar":false})");
+    fakeMs += 1056999; loop();  // 3:00.001 left: the last whole-minute screen, "4 min"
+    assert(timerRemainingMs() == 180001 && timerMinutesOnly(180001) && timerMinutesLeft(180001) == 4);
+    drawn = display.refreshes;
+    fakeMs += 1; loop();  // 3:00 left: the seconds start
+    assert(!timerMinutesOnly(timerRemainingMs()) && formatDuration(timerRemainingMs()) == "3:00");
+    assert(display.refreshes == drawn + 1);
+    for (int i = 0; i < 5; i++) { fakeMs += 1000; loop(); }  // now once a second
+    assert(display.refreshes == drawn + 6 && formatDuration(timerRemainingMs()) == "2:55");
+    post(handleStyle, R"({"statusBar":true})");
+    dump("9c-timer-last-minutes");
+    post(handleTimer, R"({"action":"add","seconds":60})");  // 3:55 left: back to whole minutes
+    assert(timerMinutesOnly(timerRemainingMs()) && timerMinutesLeft(timerRemainingMs()) == 4);
+    post(handleTimer, R"({"action":"pause"})");
+    dump("9d-timer-minutes-paused");
+    post(handleTimer, R"({"action":"seconds","last":0})");  // back to seconds the whole time
+    assert(timerSecondsLast == 0 && !timerMinutesOnly(timerRemainingMs()));
+    post(handleTimer, R"({"action":"cancel"})"); assert(!timer.active && mode == NOTES);
+    post(handleTimer, R"({"action":"seconds","last":1})");  // a long timer in whole minutes
+    post(handleTimer, R"({"action":"start","seconds":86400})");
+    dump("9e-timer-minutes-long");
+    post(handleTimer, R"({"action":"cancel"})");
+    post(handleTimer, R"({"action":"seconds","last":0})");
+
     // Mirror: /screen.bmp is a valid 1-bit BMP of exactly what's drawn.
     render(); handleScreen();
     assert(server.contentLength == 62 + 48000 && server.streamed.size() == server.contentLength);
