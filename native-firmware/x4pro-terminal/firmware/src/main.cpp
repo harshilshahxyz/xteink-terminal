@@ -193,7 +193,7 @@ enum HitKind : uint8_t {
     HIT_TODO, HIT_TIMER_TOGGLE, HIT_TIMER_ADD, HIT_TIMER_CANCEL, HIT_TIMER_PRESET, HIT_TIMER_AGAIN, HIT_MENU,
     HIT_NAV, HIT_SCROLL, HIT_TEST_DONE,
     HIT_LIGHT_TOGGLE, HIT_LIGHT_DOWN, HIT_LIGHT_UP, HIT_LIGHT_BAR, HIT_WARM_DOWN, HIT_WARM_UP, HIT_WARM_BAR,
-    HIT_NOTE_SAVE, HIT_NOTE_NEW, HIT_NOTE_OPEN
+    HIT_NOTE_SAVE, HIT_NOTE_NEW, HIT_NOTE_OPEN, HIT_NOTE_LIST
 };
 struct Hit {
     int16_t x, y, w, h;
@@ -338,6 +338,8 @@ void startTouchTest();
 void openLight();
 void loadLibrary();
 bool saveCurrentNote();
+void openNoteList();
+void setMode(Mode m);
 
 bool bleEnabled = false;  // Bluetooth text link (Device panel); off by default
 volatile bool bleConnected = false;
@@ -765,8 +767,14 @@ uint16_t ink() { return style.invert ? 1 : 0; }
 uint16_t paper() { return style.invert ? 0 : 1; }
 
 bool barVisible() { return style.statusBar && mode != TERMINAL; }
-int16_t contentTop() { return barVisible() ? BAR_H + 14 : MARGIN_Y; }
 bool navVisible() { return touchPresent && style.nav && !sleepingRender && mode != TERMINAL && mode != TOUCHTEST; }
+// The Notes page's own bar: All notes, Save, New note. It shows only once
+// there is something for it to do, so a blank first page stays clean.
+const int16_t NOTE_BAR_H = 52;
+bool noteBarVisible() {
+    return mode == NOTES && libraryReady && navVisible() && (notes.length() > 0 || libraryCount > 0);
+}
+int16_t contentTop() { return (barVisible() ? BAR_H + 14 : MARGIN_Y) + (noteBarVisible() ? NOTE_BAR_H : 0); }
 int16_t contentBottom() { return navVisible() ? H - NAV_H - 12 : H - MARGIN_Y; }
 
 // Thick line for accents: `t` pixels wide, stepping sideways.
@@ -1502,10 +1510,8 @@ void drawNav() {
         canUp = listFirst > 0;
         canDown = listFirst + TILES_PER_PAGE < libraryCount + 1;
     }
-    // On the Notes page the bar also carries Save and "+" (a new note).
-    const bool noteActions = mode == NOTES && libraryReady;
-    const int16_t arrowW = 90, actionW = 78;
-    const int16_t tabsW = W - (scrollable ? 2 * arrowW : 0) - (noteActions ? 2 * actionW : 0);
+    const int16_t arrowW = 90;
+    const int16_t tabsW = W - (scrollable ? 2 * arrowW : 0);
     const Mode tabModes[] = {NOTES, TODO, TIMER, MENU};
     String labels[] = {"Notes", "Tasks", "Timer", "Menu"};
     if (timer.active && !timer.finished && mode != TIMER) {
@@ -1521,39 +1527,10 @@ void drawNav() {
         if (active) canvas.fillRoundRect(x + 6, y0 + 8, w - 12, NAV_H - 14, 8, ink());
         else if (i) canvas.drawFastVLine(x, y0 + 14, NAV_H - 26, ink());
         canvas.setTextColor(active ? paper() : ink());
-        // Tapping Notes while on Notes opens the saved notes: four dots say so.
-        const bool dots = i == 0 && noteActions;
-        const int16_t lx = x + (w - textWidth(labels[i])) / 2 - (dots ? 8 : 0);
-        canvas.setCursor(lx, y0 + 2 + (NAV_H + capH) / 2);
+        canvas.setCursor(x + (w - textWidth(labels[i])) / 2, y0 + 2 + (NAV_H + capH) / 2);
         canvas.print(labels[i]);
-        if (dots) {
-            const int16_t gx = lx + textWidth(labels[i]) + 9, gy = y0 + NAV_H / 2 - 5;
-            for (uint8_t d = 0; d < 4; d++) canvas.fillRect(gx + (d % 2) * 7, gy + (d / 2) * 7, 5, 5, active ? paper() : ink());
-        }
         canvas.setTextColor(ink());
         addHit(x, y0 - 10, w, NAV_H + 10, HIT_NAV, i);
-    }
-    if (noteActions) {
-        const bool saved = currentNote != 0 && !noteFileStale;
-        const bool full = !currentNote && libraryCount >= MAX_NOTES;
-        const bool canSave = notes.length() > 0 && !saved && !full;
-        const int16_t sx = tabsW;
-        canvas.drawFastVLine(sx, y0 + 2, NAV_H - 2, ink());
-        const String label = full ? "Full" : saved ? "Saved" : "Save";
-        if (canSave) {
-            canvas.drawRoundRect(sx + 7, y0 + 9, actionW - 13, NAV_H - 16, 8, ink());
-            canvas.drawRoundRect(sx + 8, y0 + 10, actionW - 15, NAV_H - 18, 7, ink());
-            addHit(sx, y0 - 10, actionW, NAV_H + 10, HIT_NOTE_SAVE);
-        }
-        canvas.setCursor(sx + (actionW - textWidth(label)) / 2 + 1, y0 + 2 + (NAV_H + capH) / 2);
-        canvas.print(label);
-        // "+": drawn rather than typed, so it is the same weight at any size.
-        const int16_t px = tabsW + actionW;
-        canvas.drawFastVLine(px, y0 + 2, NAV_H - 2, ink());
-        const int16_t cx = px + actionW / 2, cy = y0 + NAV_H / 2 + 1;
-        canvas.fillRect(cx - 13, cy - 2, 26, 5, ink());
-        canvas.fillRect(cx - 2, cy - 13, 5, 26, ink());
-        addHit(px, y0 - 10, actionW, NAV_H + 10, HIT_NOTE_NEW);
     }
     if (!scrollable) return;
     for (uint8_t k = 0; k < 2; k++) {
@@ -1675,25 +1652,108 @@ String noteDate(uint32_t epoch) {
     return String(MONTH_NAMES[lt.tm_mon]) + " " + String(lt.tm_mday);
 }
 
-// The saved notes as tiles: "+" first, then each note, newest first. Tap one
-// to open it and carry on writing.
+// A button with its label in words. `filled` is for the main action.
+// Returns nothing; the caller adds the hit.
+void drawPill(int16_t x, int16_t y, int16_t w, int16_t h, bool filled) {
+    if (filled) {
+        canvas.fillRoundRect(x, y, w, h, h / 2, ink());
+    } else {
+        canvas.drawRoundRect(x, y, w, h, h / 2, ink());
+        canvas.drawRoundRect(x + 1, y + 1, w - 2, h - 2, h / 2 - 1, ink());
+    }
+}
+
+// The Notes page's bar, under the clock: "< All notes" on the left, then Save
+// and "+ New note" on the right. Every control says what it does.
+void drawNoteBar() {
+    if (!noteBarVisible()) return;
+    setFontBoth(&FreeSans12pt7b, 1);
+    canvas.setTextWrap(false);
+    const int16_t capH = FreeSans12pt7b.glyph['A' - FreeSans12pt7b.first].height;
+    const int16_t h = 40;
+    const int16_t y = contentTop() - NOTE_BAR_H;
+    const int16_t base = y + (h + capH) / 2;
+    const int16_t cy = y + h / 2;
+
+    if (libraryCount > 0) {
+        const String label = "All notes";
+        const int16_t w = textWidth(label) + 52;
+        drawPill(MARGIN_X, y, w, h, false);
+        // A "<", drawn so it is the same weight as the lettering.
+        const int16_t ax = MARGIN_X + 20;
+        for (int8_t t = 0; t < 3; t++) {
+            canvas.drawLine(ax + 7 + t, cy - 8, ax - 1 + t, cy, ink());
+            canvas.drawLine(ax - 1 + t, cy, ax + 7 + t, cy + 8, ink());
+        }
+        canvas.setTextColor(ink());
+        canvas.setCursor(MARGIN_X + 36, base);
+        canvas.print(label);
+        addHit(MARGIN_X - 8, y - 8, w + 16, h + 16, HIT_NOTE_LIST);
+    }
+
+    int16_t right = W - MARGIN_X;
+    if (notes.length() > 0) {
+        // The main action: keep this note and start a blank one.
+        const String label = "New note";
+        const int16_t w = textWidth(label) + 58;
+        const int16_t x = right - w;
+        drawPill(x, y, w, h, true);
+        const int16_t px = x + 26;
+        canvas.fillRect(px - 8, cy - 2, 17, 4, paper());
+        canvas.fillRect(px - 2, cy - 8, 4, 17, paper());
+        canvas.setTextColor(paper());
+        canvas.setCursor(x + 42, base);
+        canvas.print(label);
+        canvas.setTextColor(ink());
+        addHit(x - 6, y - 8, w + 14, h + 16, HIT_NOTE_NEW);
+        right = x - 14;
+
+        const bool saved = currentNote != 0 && !noteFileStale;
+        const bool full = !currentNote && libraryCount >= MAX_NOTES;
+        if (saved || full) {
+            // Nothing to press: say where things stand, with a tick when saved.
+            const String state = full ? "Notes full" : "Saved";
+            const int16_t tw = textWidth(state);
+            canvas.setCursor(right - tw - 6, base);
+            canvas.print(state);
+            if (saved) {
+                const int16_t tx = right - tw - 32;
+                for (int8_t t = 0; t < 3; t++) {
+                    canvas.drawLine(tx, cy + t, tx + 6, cy + 6 + t, ink());
+                    canvas.drawLine(tx + 6, cy + 6 + t, tx + 17, cy - 7 + t, ink());
+                }
+            }
+        } else {
+            const String label2 = "Save";
+            const int16_t w2 = textWidth(label2) + 44;
+            const int16_t x2 = right - w2;
+            drawPill(x2, y, w2, h, false);
+            canvas.setCursor(x2 + (w2 - textWidth(label2)) / 2, base);
+            canvas.print(label2);
+            addHit(x2 - 6, y - 8, w2 + 12, h + 16, HIT_NOTE_SAVE);
+        }
+    }
+}
+
+// Every saved note as a sheet of paper: "+ New note" first, then each note,
+// newest first. Tap a sheet to open it and carry on writing.
 void drawNoteList() {
     canvas.setTextColor(ink());
     canvas.setTextWrap(false);
     const int16_t top = contentTop();
     setFontBoth(&FreeSans12pt7b, 1);
     canvas.setCursor(MARGIN_X, top + 20);
-    canvas.print("Saved notes");
-    drawRight(String((int)libraryCount) + " of " + String((int)MAX_NOTES), W - MARGIN_X, top + 20);
+    canvas.print("All notes");
+    setFontBoth(&FreeSans9pt7b, 1);
+    drawRight(libraryCount ? String("Tap a note to open it") : String("Nothing saved yet"), W - MARGIN_X, top + 19);
 
-    const int16_t gap = 14, cols = 4, rows = 2;
+    const int16_t gap = 14, cols = 4, rows = 2, fold = 22;
     const int16_t gridTop = top + 36;
     const int16_t tileW = (W - 2 * MARGIN_X - (cols - 1) * gap) / cols;
     const int16_t tileH = (contentBottom() - gridTop - (rows - 1) * gap) / rows;
     const uint8_t items = libraryCount + 1;  // the "+" tile is item 0
     if (listFirst >= items) listFirst = 0;
     static String lines[4];
-    setFontBoth(&FreeSans9pt7b, 1);
     const int16_t lineH = FreeSans9pt7b.yAdvance;
     for (uint8_t k = 0; k < TILES_PER_PAGE && listFirst + k < items; k++) {
         const uint8_t item = listFirst + k;
@@ -1711,22 +1771,37 @@ void drawNoteList() {
             addHit(x, y, tileW, tileH, HIT_NOTE_NEW);
             continue;
         }
+        // A folded corner makes the tile read as a sheet of paper.
+        canvas.fillRect(x + tileW - fold, y, fold, fold, paper());
+        for (int8_t t = 0; t < 2; t++) {
+            canvas.drawLine(x + tileW - fold, y + t, x + tileW - 1 - t, y + fold - 1, ink());
+            canvas.drawFastVLine(x + tileW - fold + t, y, fold, ink());
+            canvas.drawFastHLine(x + tileW - fold, y + fold - 1 - t, fold, ink());
+        }
         const NoteInfo& n = library[item - 1];
         const bool open = n.id == currentNote;
-        if (open) {
-            // The note that is on the page now gets a heavier frame.
-            canvas.drawRoundRect(x + 2, y + 2, tileW - 4, tileH - 4, 10, ink());
-            canvas.drawRoundRect(x + 3, y + 3, tileW - 6, tileH - 6, 9, ink());
-        }
-        const uint8_t count = wrapText(n.title, tileW - 26, lines, 4, false);
+        const uint8_t count = wrapText(n.title, tileW - 26, lines, open ? 3 : 4, false);
         for (uint8_t i = 0; i < count; i++) {
-            canvas.setCursor(x + 13, y + 14 + lineH * 3 / 4 + i * lineH);
+            // Starts low enough to clear the folded corner.
+            canvas.setCursor(x + 13, y + 21 + lineH * 3 / 4 + i * lineH);
             printText(lines[i]);
         }
-        const String foot = open ? String("Open now") : noteDate(n.updated);
-        if (foot.length()) {
-            canvas.setCursor(x + 13, y + tileH - 14);
-            canvas.print(foot);
+        if (open) {
+            // The note that is on the page now: a black band says so.
+            const int16_t bandH = 32;
+            canvas.fillRoundRect(x, y + tileH - bandH, tileW, bandH, 12, ink());
+            canvas.fillRect(x, y + tileH - bandH, tileW, 14, ink());
+            canvas.setTextColor(paper());
+            const String label = "On the page now";
+            canvas.setCursor(x + (tileW - textWidth(label)) / 2, y + tileH - 11);
+            canvas.print(label);
+            canvas.setTextColor(ink());
+        } else {
+            const String date = noteDate(n.updated);
+            if (date.length()) {
+                canvas.setCursor(x + 13, y + tileH - 14);
+                canvas.print(date);
+            }
         }
         addHit(x, y, tileW, tileH, HIT_NOTE_OPEN, n.id);
     }
@@ -1744,7 +1819,7 @@ void render() {
                 setFontBoth(&FreeSans18pt7b, 1);
                 drawCentered(libraryCount ? "New note" : "No notes yet", (contentTop() + contentBottom()) / 2 - 10);
                 setFontBoth(&FreeSans12pt7b, 1);
-                drawCentered(libraryCount ? String("Type at http://") + HOSTNAME + ".local. Tap Notes for your saved notes."
+                drawCentered(libraryCount ? String("Type at http://") + HOSTNAME + ".local, or talk with bolovaat"
                                           : String("Type them at http://") + HOSTNAME + ".local",
                              (contentTop() + contentBottom()) / 2 + 30);
             } else {
@@ -1763,6 +1838,7 @@ void render() {
         case LIGHT: drawLight(); break;
         case NOTELIST: drawNoteList(); break;
     }
+    if (mode == NOTES) drawNoteBar();
     if (navVisible()) drawNav();
     if (sleepingRender) hitCount = 0;
 }
@@ -2057,6 +2133,13 @@ bool openNote(uint16_t id) {
     if (!readFile(notePath(id), text)) return false;
     swapNote(text, id);
     return true;
+}
+
+// Every saved note, as sheets. The page joins them first, so what you were
+// writing is there to come back to.
+void openNoteList() {
+    keepCurrentNote();
+    setMode(NOTELIST);
 }
 
 bool deleteNote(uint16_t id) {
@@ -2758,16 +2841,14 @@ void onTap(float nx, float ny) {
                 if (h.arg == 3) {
                     if (mode == MENU) closeMenu();
                     else openMenu();  // from Light, goes back up to the menu
-                } else if (h.arg == 0 && mode == NOTES && libraryReady) {
-                    // Notes again: the saved notes. The page joins them first,
-                    // so what you were writing is there as a tile too.
-                    keepCurrentNote();
-                    setMode(NOTELIST);
+                } else if (h.arg == 0 && mode == NOTES && libraryReady && libraryCount > 0) {
+                    openNoteList();  // Notes again is a shortcut for "All notes"
                 } else {
                     goMode(h.arg == 0 ? NOTES : h.arg == 1 ? TODO : TIMER);
                 }
                 break;
             case HIT_SCROLL: scrollBy(h.arg == 0 ? -1 : 1); break;
+            case HIT_NOTE_LIST: openNoteList(); break;
             case HIT_NOTE_SAVE:
                 if (saveCurrentNote()) requestRedraw();
                 break;

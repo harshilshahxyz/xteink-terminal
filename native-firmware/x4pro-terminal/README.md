@@ -19,7 +19,7 @@ The X4 Pro is a different device from the original X4: it uses an ESP32-S3 inste
 **On the reader**
 - **Clock and battery bar:** the date, time, battery percentage and a charging bolt. The board's hardware clock keeps time while the reader is off.
 - **Notes:** whatever you type on the page, saved on the reader, so it comes back after a restart.
-- **Saved notes:** on the Notes page the tab bar has **Save** and **+**. Save keeps the note in the reader's own storage (up to 32, no SD card needed); + keeps it and starts a blank one. Tap **Notes** again to see the saved notes as tiles, and tap a tile to open that note and carry on. A saved note that is open keeps saving as it changes.
+- **Saved notes:** once there is something on the Notes page, a bar under the clock has **Save** and **New note**. Save keeps the note in the reader's own storage (up to 32, no SD card needed) and then reads **Saved**; New note keeps it and starts a blank one. **All notes** shows every saved note as a sheet of paper: tap one to open it and carry on. A saved note that is open keeps saving as it changes, and nothing is thrown away when you switch.
 - **Tasks:** a to-do checklist. Open tasks are listed first and finished ones are crossed out. It's also saved on the reader.
 - **Claude answers:** streamed onto the screen as they're written. They don't overwrite your notes.
 - **Live captions:** speech as it's said, with an optional translation under each line in italics, newest at the bottom like subtitles. Sent by a laptop script ([pocket-ai `tools/captions`](https://github.com/harshilshahxyz/pocket-ai/tree/main/tools/captions): speech-to-text and translation run offline on the Mac) or by a phone over Bluetooth.

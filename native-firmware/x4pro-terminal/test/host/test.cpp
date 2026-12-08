@@ -411,7 +411,8 @@ int main() {
 
         // An unsaved page is kept, not thrown away, when another note is opened.
         post(handleTextPost, "Call Nani at half past seven");
-        tapHit(HIT_NAV, 0);                               // Notes again: the tiles
+        dump("28b-note-not-saved-yet");
+        tapHit(HIT_NOTE_LIST, 0);                         // "All notes"
         assert(mode == NOTELIST && libraryCount == 2 && currentNote == library[0].id);  // the page joined them
         dump("29-saved-notes");
         tapHit(HIT_NOTE_OPEN, groceries);
@@ -455,11 +456,17 @@ int main() {
         }
         assert(libraryCount == 10);
         post(handleTextPost, "Still writing this one");
-        tapHit(HIT_NAV, 0); assert(mode == NOTELIST && listFirst == 0 && libraryCount == 11);
+        tapHit(HIT_NAV, 0); assert(mode == NOTELIST && listFirst == 0 && libraryCount == 11);  // Notes again: a shortcut for All notes
         dump("29b-saved-notes-many");
         tapHit(HIT_SCROLL, 1); assert(listFirst == TILES_PER_PAGE);
         dump("29c-saved-notes-page-2");
         tapHit(HIT_NAV, 0); assert(mode == NOTES);        // Notes from the tiles: back to the page
+
+        // With the touch buttons switched off, the Notes page has no bar and no hits.
+        post(handleStyle, R"({"nav":false})");
+        render(); assert(!noteBarVisible() && hitCount == 0);
+        post(handleStyle, R"({"nav":true})");
+        render(); assert(noteBarVisible());
 
         // Without file storage the reader still works as one note.
         LittleFSStub::mounts() = false; loadLibrary();
