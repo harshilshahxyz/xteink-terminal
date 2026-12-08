@@ -47,6 +47,7 @@
 #include "fonts/JetBrainsMonoDigits72pt.h"  // 0-9 and ":" only, for the timer
 #include "fonts/jbm_woff2.h"
 #include <Fonts/FreeSansBold24pt7b.h>
+#include <Fonts/FreeSansBold9pt7b.h>  // Titles on the saved notes
 #include <Fonts/FreeSansOblique9pt7b.h>  // Captions: translations
 #include <Fonts/FreeSansOblique12pt7b.h>
 #include <Fonts/FreeSansOblique18pt7b.h>
@@ -247,7 +248,8 @@ struct NoteInfo {
     uint16_t id = 0;
     uint32_t updated = 0;  // epoch seconds; 0 if the clock wasn't set
     uint16_t chars = 0;
-    String title;          // the first 90 characters, on one line
+    String title;          // the note's first line
+    String preview;        // the start of the rest, on one line
 };
 NoteInfo library[MAX_NOTES];
 uint8_t libraryCount = 0;
@@ -1780,11 +1782,22 @@ void drawNoteList() {
         }
         const NoteInfo& n = library[item - 1];
         const bool open = n.id == currentNote;
-        const uint8_t count = wrapText(n.title, tileW - 26, lines, open ? 3 : 4, false);
-        for (uint8_t i = 0; i < count; i++) {
-            // Starts low enough to clear the folded corner.
+        // Title in bold (the note's first line), then the start of the rest.
+        // It starts low enough to clear the folded corner.
+        const uint8_t room = open ? 3 : 4;
+        setFontBoth(&FreeSansBold9pt7b, 1);
+        uint8_t row = wrapText(n.title.length() ? n.title : String("Untitled"), tileW - 26, lines, 2, false);
+        for (uint8_t i = 0; i < row; i++) {
             canvas.setCursor(x + 13, y + 21 + lineH * 3 / 4 + i * lineH);
             printText(lines[i]);
+        }
+        setFontBoth(&FreeSans9pt7b, 1);
+        if (n.preview.length() && row < room) {
+            const uint8_t more = wrapText(n.preview, tileW - 26, lines, room - row, false);
+            for (uint8_t i = 0; i < more; i++) {
+                canvas.setCursor(x + 13, y + 21 + lineH * 3 / 4 + (row + i) * lineH);
+                printText(lines[i]);
+            }
         }
         if (open) {
             // The note that is on the page now: a black band says so.
@@ -1973,12 +1986,13 @@ void holdPin(int8_t pin, uint8_t level) {
 
 String notePath(uint16_t id) { return String("/n") + String((unsigned)id) + ".txt"; }
 
-// The start of a note on one line, for its tile and for lists.
-String noteTitle(const String& text) {
+// A note's title is its first line; the preview is the start of the rest,
+// flattened onto one line. Together they are what a saved note's sheet shows.
+String flatten(const String& text, unsigned from, unsigned to, unsigned limit) {
     String t;
-    t.reserve(96);
+    t.reserve(limit + 4);
     bool space = false;
-    for (unsigned i = 0; i < text.length() && t.length() < 90; i++) {
+    for (unsigned i = from; i < to && t.length() < limit; i++) {
         const char c = text[i];
         if (c == '\n' || c == ' ' || c == '\t') {
             space = t.length() > 0;
@@ -1989,6 +2003,15 @@ String noteTitle(const String& text) {
         t += c;
     }
     return t;
+}
+
+void describeNote(const String& text, String& title, String& preview) {
+    unsigned start = 0;
+    while (start < text.length() && (text[start] == '\n' || text[start] == ' ')) start++;
+    int end = text.indexOf('\n', start);
+    if (end < 0) end = text.length();
+    title = flatten(text, start, end, 48);
+    preview = flatten(text, end, text.length(), 80);
 }
 
 int libraryIndex(uint16_t id) {
@@ -2008,6 +2031,7 @@ void saveLibrary() {
         o["u"] = library[i].updated;
         o["n"] = library[i].chars;
         o["t"] = library[i].title;
+        o["p"] = library[i].preview;
     }
     String out;
     serializeJson(doc, out);
@@ -2061,6 +2085,7 @@ void loadLibrary() {
                 n.updated = o["u"] | (uint32_t)0;
                 n.chars = o["n"] | 0;
                 n.title = String(o["t"] | "");
+                n.preview = String(o["p"] | "");
                 if (n.id) libraryCount++;
             }
         }
@@ -2091,7 +2116,7 @@ bool saveCurrentNote() {
     info.id = id;
     info.updated = timeValid() ? (uint32_t)time(nullptr) : 0;
     info.chars = notes.length();
-    info.title = noteTitle(notes);
+    describeNote(notes, info.title, info.preview);
     for (int i = at; i > 0; i--) library[i] = library[i - 1];
     library[0] = info;
     noteFileStale = false;
@@ -2466,6 +2491,7 @@ void sendNotesJson(int code = 200) {
         JsonObject o = arr.add<JsonObject>();
         o["id"] = library[i].id;
         o["title"] = toUtf8(library[i].title);
+        o["preview"] = toUtf8(library[i].preview);
         o["updated"] = library[i].updated;
         o["chars"] = library[i].chars;
     }
