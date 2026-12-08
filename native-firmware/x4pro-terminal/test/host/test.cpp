@@ -424,6 +424,7 @@ int main() {
         post(handleNotesGet, nullptr);
         assert(server.lastCode == 200 && server.lastBody.indexOf("\"current\":" + String((int)groceries)) > 0);
         assert(server.lastBody.indexOf("\"title\":\"Call Nani at half past seven\"") > 0);
+        assert(server.lastBody.indexOf("\"title\":\"Groceries\",\"preview\":\"Fresh coriander, two lemons, rice, yogurt\"") > 0);
         post(handleNotesOpen, nullptr, "id", String((int)nani).c_str());
         assert(server.lastCode == 200 && currentNote == nani && notes.startsWith("Call Nani"));
         post(handleNotesOpen, nullptr, "id", "999"); assert(server.lastCode == 404);
@@ -450,7 +451,18 @@ int main() {
 
         // More notes than one screen of tiles: the list pages with the arrows.
         for (int i = 1; i <= 9; i++) {
-            const std::string body = "Note number " + std::to_string(i) + "\nwith a second line that is long enough to wrap inside its tile";
+            static const char* const samples[] = {
+                "Weekend\nFarmers market, a long walk, fix the bike.",
+                "Meeting moved to four thirty, send the deck before then.",
+                "Books to read next\nThe one about bridges, and the short one on habits.",
+                "Gift ideas\nA good kettle, wool socks, the blue notebook.",
+                "Recipe: dal\nRed lentils, turmeric, ghee, cumin, garlic, lemon at the end.",
+                "Packing list\nCharger, passport, the grey jumper, headphones.",
+                "Questions for the landlord\nWhen is the boiler serviced? Can we paint?",
+                "Run log\nTuesday 5 km easy. Thursday hills. Sunday long.",
+                "Remind me to water the plants on Friday.",
+            };
+            const std::string body = samples[i - 1];
             post(handleTextPost, body.c_str());
             post(handleNotesNew, nullptr);
         }
