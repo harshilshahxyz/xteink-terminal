@@ -1947,6 +1947,25 @@ void saveCurrentId() {
     prefs.end();
 }
 
+// Reads a whole file. Asks for exactly the bytes that are there, so it never
+// sits waiting at the end of the file the way Stream::readString() does.
+bool readFile(const String& path, String& out) {
+    out = "";
+    File f = LittleFS.open(path, "r");
+    if (!f) return false;
+    size_t left = f.size();
+    out.reserve(left);
+    char buf[256];
+    while (left) {
+        const size_t got = f.readBytes(buf, min<size_t>(left, sizeof(buf)));
+        if (!got) break;
+        out.concat(buf, got);
+        left -= got;
+    }
+    f.close();
+    return true;
+}
+
 void loadLibrary() {
     libraryCount = 0;
     libraryReady = LittleFS.begin(true);  // true: set the storage up the first time
@@ -1954,10 +1973,8 @@ void loadLibrary() {
         currentNote = 0;
         return;
     }
-    File f = LittleFS.open("/notes.json", "r");
-    if (f) {
-        String json = f.readString();
-        f.close();
+    String json;
+    if (readFile("/notes.json", json)) {
         JsonDocument doc;
         if (!deserializeJson(doc, json)) {
             nextNoteId = doc["next"] | 1;
@@ -2036,10 +2053,8 @@ bool openNote(uint16_t id) {
     if (libraryIndex(id) < 0) return false;
     if (id == currentNote) return true;
     if (!keepCurrentNote()) return false;
-    File f = LittleFS.open(notePath(id), "r");
-    if (!f) return false;
-    String text = f.readString();
-    f.close();
+    String text;
+    if (!readFile(notePath(id), text)) return false;
     swapNote(text, id);
     return true;
 }

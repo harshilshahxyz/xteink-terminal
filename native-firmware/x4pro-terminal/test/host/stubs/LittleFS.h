@@ -7,13 +7,20 @@ class File {
   File() {}
   File(std::string* target, bool writing) : target(target), writing(writing), ok(true) { if (writing) target->clear(); }
   explicit operator bool() const { return ok; }
-  String readString() { return ok ? String(*target) : String(); }
+  size_t readBytes(char* out, size_t n) {
+    if (!ok || writing) return 0;
+    n = std::min(n, target->size() - pos);
+    memcpy(out, target->data() + pos, n);
+    pos += n;
+    return n;
+  }
   size_t print(const String& s) { if (!ok || !writing) return 0; *target += s.s; return s.s.size(); }
   size_t size() const { return ok ? target->size() : 0; }
   void close() { ok = false; }
  private:
   std::string* target = nullptr;
   bool writing = false, ok = false;
+  size_t pos = 0;
 };
 class LittleFSStub {
  public:
