@@ -154,6 +154,10 @@ final class NoteModel: ObservableObject {
         didSet { tasksChanged(from: oldValue) }
     }
 
+    /// When the task list here last matched the reader's, for the line under
+    /// the list on the Tasks screen.
+    @Published private(set) var tasksSyncedAt: Date?
+
     /// Microphone loudness for the waveform.
     let meter = LevelMeter()
 
@@ -304,9 +308,12 @@ final class NoteModel: ObservableObject {
             if tasksUnsent {
                 await pushTasks()
             } else if !wasConnected || status.todosRev != readerTodosRev {
-                await loadTasks()
+                await loadTasks(justConnected: !wasConnected)
             }
             readerTodosRev = status.todosRev
+            if !tasksUnsent {
+                markTasksSynced()
+            }
             if !hasSeenReader {
                 hasSeenReader = true
                 defaults.set(true, forKey: Keys.seenReader)
@@ -619,10 +626,23 @@ final class NoteModel: ObservableObject {
         }
     }
 
-    private func loadTasks() async {
+    /// Notes the time, at most every 20 seconds, so the Tasks screen isn't
+    /// redrawn each time the reader is checked.
+    private func markTasksSynced() {
+        let now = Date()
+        if let last = tasksSyncedAt, now.timeIntervalSince(last) < 20 {
+            return
+        }
+        tasksSyncedAt = now
+    }
+
+    private func loadTasks(justConnected: Bool) async {
         guard let fetched = try? await client.tasks(), !tasksUnsent else { return }
-        // A reader with no tasks meeting a phone that has some: the phone's go to the reader.
-        if fetched.isEmpty && !tasks.isEmpty {
+        // A reader with no tasks meeting a phone that has some. On connecting,
+        // the phone's go to the reader: it is new, or was wiped. While
+        // connected, an empty list means the tasks were cleared on the reader
+        // or by another phone, so this one follows and they don't come back.
+        if fetched.isEmpty && !tasks.isEmpty && justConnected {
             tasksUnsent = true
             await pushTasks()
             return

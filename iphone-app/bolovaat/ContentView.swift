@@ -568,75 +568,55 @@ struct SavedNotesView: View {
 struct TasksView: View {
     @ObservedObject var model: NoteModel
     @State private var draft = ""
+    @State private var showReader = false
     @FocusState private var adding: Bool
 
     private var isFull: Bool {
         model.tasks.count >= ReaderClient.maxTasks
     }
 
+    private var doneCount: Int {
+        model.tasks.filter { $0.d }.count
+    }
+
+    /// The line under the title.
+    private var summary: String {
+        if model.tasks.isEmpty {
+            return "Nothing to do yet"
+        }
+        return "\(doneCount) of \(model.tasks.count) completed"
+    }
+
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    ForEach(model.tasks) { task in
-                        Button {
-                            model.toggleTask(task.id)
-                        } label: {
-                            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                Image(systemName: task.d ? "checkmark.circle.fill" : "circle")
-                                    .font(.title3)
-                                    .foregroundStyle(task.d ? Brand.accent : Color.secondary)
-                                Text(task.t)
-                                    .strikethrough(task.d)
-                                    .foregroundStyle(task.d ? Color.secondary : Color.primary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .contentShape(Rectangle())
+            VStack(spacing: 0) {
+                header
+                    .padding(.horizontal, 20)
+                List {
+                    Section {
+                        ForEach(model.tasks) { task in
+                            row(task)
                         }
-                        .buttonStyle(.plain)
+                        .onDelete { offsets in
+                            model.tasks.remove(atOffsets: offsets)
+                        }
+                        addRow
+                    } footer: {
+                        syncNote
                     }
-                    .onDelete { offsets in
-                        model.tasks.remove(atOffsets: offsets)
-                    }
-
-                    HStack(spacing: 12) {
-                        Image(systemName: "plus.circle")
-                            .font(.title3)
-                            .foregroundStyle(.secondary)
-                        TextField(isFull ? "The list is full (40 tasks)" : "Add a task", text: $draft)
-                            .focused($adding)
-                            .submitLabel(.return)
-                            .onSubmit {
-                                submitDraft()
-                            }
-                            .disabled(isFull)
-                    }
-                } footer: {
-                    Text(model.isConnected
-                         ? "This is the reader's task list. Tap a task here or on the reader to tick it off."
-                         : "Kept on this iPhone. With a reader connected, the list shows on its Tasks screen too.")
                 }
+                .listStyle(.insetGrouped)
+                .contentMargins(.top, 20, for: .scrollContent)
+                .contentMargins(.horizontal, 20, for: .scrollContent)
+                .scrollContentBackground(.hidden)
+                // Dragging the list puts the keyboard away.
+                .scrollDismissesKeyboard(.immediately)
             }
-            // Dragging the list puts the keyboard away.
-            .scrollDismissesKeyboard(.immediately)
-            .navigationTitle("Tasks")
+            .padding(.top, 8)
+            .background(Color(.systemGroupedBackground).ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
             .toolbar {
-                // While a task is being typed, the corner button is Done, so
-                // there is always a way to put the keyboard away and get the
-                // tab bar back.
-                ToolbarItem(placement: .topBarTrailing) {
-                    if adding {
-                        Button("Done") {
-                            finishAdding()
-                        }
-                        .fontWeight(.semibold)
-                    } else {
-                        Button("Clear finished") {
-                            model.clearFinishedTasks()
-                        }
-                        .disabled(!model.tasks.contains(where: { $0.d }))
-                    }
-                }
+                // Always a way to put the keyboard away and get the tab bar back.
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button("Done") {
@@ -644,8 +624,199 @@ struct TasksView: View {
                     }
                 }
             }
+            .navigationDestination(isPresented: $showReader) {
+                ReaderSetupView(model: model)
+            }
+            .sensoryFeedback(.selection, trigger: doneCount)
         }
     }
+
+    // MARK: Header
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .center) {
+                    Text("Tasks")
+                        .font(.system(size: 34, weight: .bold))
+                    Spacer()
+                    readerChip
+                }
+                HStack(alignment: .firstTextBaseline) {
+                    Text(summary)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if doneCount > 0 {
+                        Button("Clear completed") {
+                            withAnimation {
+                                model.clearFinishedTasks()
+                            }
+                        }
+                        .font(.footnote.weight(.semibold))
+                    }
+                }
+            }
+            if !model.tasks.isEmpty {
+                progressBar
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    /// The reader, in two words. Opens the reader screen.
+    private var readerChip: some View {
+        Button {
+            adding = false
+            showReader = true
+        } label: {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(chipColor)
+                    .frame(width: 9, height: 9)
+                Text(chipTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+            .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 2)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(model.isConnected ? "Reader connected" : chipTitle)
+        .accessibilityHint("Opens the reader screen")
+    }
+
+    private var chipTitle: String {
+        if model.isConnected {
+            return "X4 Pro"
+        }
+        return model.hasSeenReader ? "Offline" : "No reader"
+    }
+
+    private var chipColor: Color {
+        switch model.link {
+        case .connected: return .green
+        case .offline: return model.hasSeenReader ? .orange : .gray
+        case .checking: return .gray
+        }
+    }
+
+    private var progressBar: some View {
+        GeometryReader { geometry in
+            let share = CGFloat(doneCount) / CGFloat(max(1, model.tasks.count))
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color(.systemGray5))
+                Capsule()
+                    .fill(Brand.accent)
+                    .frame(width: doneCount == 0 ? 0 : max(10, geometry.size.width * share))
+            }
+        }
+        .frame(height: 10)
+        .animation(.easeOut(duration: 0.3), value: doneCount)
+        .animation(.easeOut(duration: 0.3), value: model.tasks.count)
+        .accessibilityElement()
+        .accessibilityLabel(summary)
+    }
+
+    // MARK: Rows
+
+    private func row(_ task: ReaderTask) -> some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.2)) {
+                model.toggleTask(task.id)
+            }
+        } label: {
+            HStack(spacing: 16) {
+                Image(systemName: task.d ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 26, weight: .light))
+                    .foregroundStyle(task.d ? Brand.accent : Color(.systemGray2))
+                Text(task.t)
+                    .strikethrough(task.d)
+                    .foregroundStyle(task.d ? Color.secondary : Color.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(minHeight: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(task.t)
+        .accessibilityValue(task.d ? "Completed" : "To do")
+    }
+
+    private var addRow: some View {
+        HStack(spacing: 16) {
+            Image(systemName: "plus.circle")
+                .font(.system(size: 26, weight: .light))
+                .foregroundStyle(isFull ? Color(.systemGray2) : Brand.accent)
+                .onTapGesture {
+                    adding = !isFull
+                }
+                .accessibilityHidden(true)
+            TextField(isFull ? "The list is full (40 tasks)" : "Add a task\u{2026}", text: $draft)
+                .focused($adding)
+                .submitLabel(.return)
+                .onSubmit {
+                    submitDraft()
+                }
+                .disabled(isFull)
+        }
+        .frame(minHeight: 46)
+    }
+
+    // MARK: Under the list
+
+    /// Where the list lives, and how fresh it is.
+    private var syncNote: some View {
+        VStack(spacing: 4) {
+            Label(syncTitle, systemImage: syncSymbol)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            TimelineView(.periodic(from: .now, by: 20)) { context in
+                Text(syncDetail(now: context.date))
+                    .font(.footnote)
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 18)
+        .textCase(nil)
+    }
+
+    private var syncTitle: String {
+        if model.isConnected {
+            return "Synced with your reader"
+        }
+        return model.hasSeenReader ? "Can't reach your reader" : "Kept on this iPhone"
+    }
+
+    private var syncSymbol: String {
+        if model.isConnected {
+            return "arrow.triangle.2.circlepath"
+        }
+        return model.hasSeenReader ? "wifi.slash" : "iphone"
+    }
+
+    private func syncDetail(now: Date) -> String {
+        guard model.isConnected else {
+            return model.hasSeenReader
+                ? "Changes are kept here and sent when it is back."
+                : "Connect a reader and the list shows on its screen too."
+        }
+        guard let when = model.tasksSyncedAt else {
+            return "Checking the list\u{2026}"
+        }
+        let minutes = Int(now.timeIntervalSince(when) / 60)
+        if minutes < 1 {
+            return "Last updated just now"
+        }
+        return "Last updated \(minutes) min ago"
+    }
+
+    // MARK: Keyboard
 
     /// Return adds the task and keeps the keyboard up for the next one.
     /// Return on an empty line puts the keyboard away.
@@ -656,13 +827,17 @@ struct TasksView: View {
             adding = false
             return
         }
-        model.addTask(text)
+        withAnimation {
+            model.addTask(text)
+        }
         adding = !isFull
     }
 
     /// Done keeps whatever was typed as a task, then puts the keyboard away.
     private func finishAdding() {
-        model.addTask(draft)    // an empty line adds nothing
+        withAnimation {
+            model.addTask(draft)    // an empty line adds nothing
+        }
         draft = ""
         adding = false
         hideKeyboard()
