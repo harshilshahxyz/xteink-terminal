@@ -34,6 +34,59 @@ struct SendPolicy {
     }
 }
 
+/// A fix for something dictation keeps getting wrong, usually a name: when it
+/// writes `heard`, the note gets `meant` instead.
+struct Correction: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var heard: String
+    var meant: String
+}
+
+enum Corrections {
+    /// Applies each fix to whole words only, whatever the capital letters, so
+    /// "shaw" changes "Shaw" and "shaw." but never "Shawn".
+    static func apply(_ list: [Correction], to text: String) -> String {
+        var result = text
+        for item in list {
+            let words = item.heard.split(whereSeparator: { $0.isWhitespace })
+            guard !words.isEmpty else { continue }
+            let body = words
+                .map { NSRegularExpression.escapedPattern(for: String($0)) }
+                .joined(separator: "\\s+")
+            let pattern = "(?<![\\p{L}\\p{N}])" + body + "(?![\\p{L}\\p{N}])"
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+                continue
+            }
+            let range = NSRange(result.startIndex..., in: result)
+            result = regex.stringByReplacingMatches(in: result, options: [], range: range,
+                                                    withTemplate: NSRegularExpression.escapedTemplate(for: item.meant))
+        }
+        return result
+    }
+}
+
+/// The last few seconds of microphone loudness, for the waveform. It is its
+/// own object so that only the waveform redraws when a new value arrives.
+@MainActor
+final class LevelMeter: ObservableObject {
+    static let count = 56
+
+    @Published private(set) var levels: [Float] = Array(repeating: 0, count: LevelMeter.count)
+
+    func add(_ values: [Float]) {
+        var next = levels
+        next.append(contentsOf: values)
+        if next.count > Self.count {
+            next.removeFirst(next.count - Self.count)
+        }
+        levels = next
+    }
+
+    func reset() {
+        levels = Array(repeating: 0, count: Self.count)
+    }
+}
+
 /// The one note this app edits, and its link to the reader.
 ///
 /// The note lives on the phone (saved between launches) and is mirrored to the
@@ -45,6 +98,15 @@ final class NoteModel: ObservableObject {
         case checking
         case connected(battery: Int?)
         case offline(reason: String)
+    }
+
+    /// A search of this Wi-Fi for a reader.
+    enum Search: Equatable {
+        case idle
+        case running(Double)    // how far through the network, 0 to 1
+        case found(String)
+        case notFound
+        case noWiFi
     }
 
     /// Settled text: typed, or finished phrases from dictation.
@@ -60,11 +122,47 @@ final class NoteModel: ObservableObject {
     /// True once this phone has reached a reader at least once. Until then the
     /// app is a plain dictation notepad, and "no reader" is not shown as a fault.
     @Published private(set) var hasSeenReader = false
+    /// Why the last try at the reader failed, for the setup screen's advice.
+    @Published private(set) var linkFailure: URLError.Code?
+    /// The number address and Wi-Fi signal (dBm) the reader last reported.
+    @Published private(set) var readerAddress: String?
+    @Published private(set) var readerSignal: Int?
+    @Published private(set) var search: Search = .idle
+    /// How far the first-run speech model download has got (0 to 1); nil when
+    /// none is running.
+    @Published private(set) var modelDownload: Double?
+    /// When the mic started listening, for the timer.
+    @Published private(set) var listeningSince: Date?
+    /// Fixes for names and words dictation gets wrong.
+    @Published var corrections: [Correction] = [] {
+        didSet { saveCorrections() }
+    }
+    /// True while the last dictated phrase can still be taken back.
+    @Published private(set) var canUndo = false
+
+    /// True when the reader's firmware keeps more than one note.
+    @Published private(set) var readerKeepsNotes = false
+    /// The reader's saved notes, newest first.
+    @Published private(set) var savedNotes: [SavedNote] = []
+    /// The saved note on the reader's page; 0 when the page isn't saved yet.
+    @Published private(set) var currentSavedID = 0
+    /// True when the page is a saved note and its saved copy is up to date.
+    @Published private(set) var noteIsSaved = false
+
+    /// The task list, shared with the reader's Tasks screen.
+    @Published var tasks: [ReaderTask] = [] {
+        didSet { tasksChanged(from: oldValue) }
+    }
+
+    /// Microphone loudness for the waveform.
+    let meter = LevelMeter()
 
     private enum Keys {
         static let host = "readerHost"
         static let note = "note"
         static let seenReader = "seenReader"
+        static let corrections = "corrections"
+        static let tasks = "tasks"
     }
 
     private let defaults = UserDefaults.standard
@@ -77,6 +175,16 @@ final class NoteModel: ObservableObject {
     private var sending = false     // a request is in flight
     private var unsent = false      // the reader doesn't have the latest text yet
     private var readerDrawsAccents = false  // from GET /status; false on older firmware
+    private var searchTask: Task<Void, Never>?
+    private var readerNoteRev: Int?     // the reader's note.rev, as last seen
+    private var readerNotesMark: String?    // id, rev, saved and count from /status, as last seen
+    private var readerTodosRev: Int?        // the reader's todosRev, as last seen
+    private var loadingTasks = false        // true while tasks are being set from storage or the reader
+    private var tasksUnsent = false         // the reader doesn't have the latest tasks yet
+    private var tasksPush: Task<Void, Never>?
+    /// The note before and after the last dictated phrase. Undo puts `before`
+    /// back, but only while the note is still exactly `after`.
+    private var lastPhrase: (before: String, after: String)?
 
     init() {
         if let saved = defaults.string(forKey: Keys.host), !saved.isEmpty {
@@ -87,11 +195,23 @@ final class NoteModel: ObservableObject {
         loading = true
         note = defaults.string(forKey: Keys.note) ?? ""
         loading = false
+        if let data = defaults.data(forKey: Keys.corrections),
+           let saved = try? JSONDecoder().decode([Correction].self, from: data) {
+            corrections = saved
+        }
+        if let data = defaults.data(forKey: Keys.tasks),
+           let saved = try? JSONDecoder().decode([ReaderTask].self, from: data) {
+            loadingTasks = true
+            tasks = saved
+            loadingTasks = false
+        }
 
         dictation.onPartial = { [weak self] text in self?.gotPartial(text) }
         dictation.onFinal = { [weak self] text in self?.gotFinal(text) }
-        dictation.onState = { [weak self] state in self?.micState = state }
+        dictation.onState = { [weak self] state in self?.micChanged(to: state) }
         dictation.onProblem = { [weak self] message in self?.problem = message }
+        dictation.onDownload = { [weak self] fraction in self?.modelDownload = fraction }
+        dictation.onLevels = { [weak self] values in self?.meter.add(values) }
     }
 
     // MARK: Reader link
@@ -101,12 +221,20 @@ final class NoteModel: ObservableObject {
         return false
     }
 
-    /// The reader's state spelled out, for Settings.
+    var isSearching: Bool {
+        if case .running = search { return true }
+        return false
+    }
+
+    /// The reader's state in a line, for Settings.
     var linkDetail: String {
         switch link {
         case .checking:
             return "Looking for the reader at \(host)"
         case .offline(let reason):
+            if !hasSeenReader {
+                return "Not set up. bolovaat works without one."
+            }
             return "Can't reach the reader at \(host): \(reason)"
         case .connected(let battery):
             if let battery {
@@ -118,9 +246,20 @@ final class NoteModel: ObservableObject {
 
     /// Keeps checking on the reader for as long as the main screen is up.
     func run() async {
+        var misses = 0
         while !Task.isCancelled {
             await refresh()
-            let seconds: UInt64 = isConnected ? 10 : 3
+            misses = isConnected ? 0 : misses + 1
+            // A reader found by its number address can be given a new number
+            // by the router. Its name still works on most networks, so try
+            // that now and then.
+            if misses > 0, misses % 5 == 0, host != ReaderFinder.defaultHost, !isSearching {
+                let byName = await ReaderFinder.probe(ReaderFinder.defaultHost, timeout: 2)
+                if byName != nil {
+                    setHost(ReaderFinder.defaultHost)
+                }
+            }
+            let seconds: UInt64 = isConnected ? 4 : 3
             try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
         }
     }
@@ -134,7 +273,40 @@ final class NoteModel: ObservableObject {
                 battery = Int(pct.rounded())
             }
             link = .connected(battery: battery)
+            linkFailure = nil
+            readerAddress = status.ip
+            readerSignal = status.rssi.map { Int($0.rounded()) }
             readerDrawsAccents = status.accents == true
+            // The reader swapped its page for another note (its + button, or a
+            // saved note's tile). Take the reader's page, or the next words
+            // from this phone would write the old note over the new one.
+            let rev = status.note?.rev
+            let swapped = wasConnected && rev != nil && readerNoteRev != nil && rev != readerNoteRev
+            readerNoteRev = rev
+            if swapped && micState == .idle && !sending {
+                await loadFromReader()
+            }
+
+            // Saved notes: refresh the list whenever the reader says anything about them changed.
+            readerKeepsNotes = status.note != nil
+            currentSavedID = status.note?.id ?? 0
+            noteIsSaved = status.note?.saved ?? false
+            if let n = status.note {
+                let mark = "\(n.id ?? 0)-\(n.rev ?? 0)-\(n.saved ?? false)-\(n.count ?? 0)"
+                if mark != readerNotesMark {
+                    readerNotesMark = mark
+                    await loadSavedNotes()
+                }
+            }
+
+            // Tasks: send what the reader doesn't have yet; otherwise take the
+            // reader's list when it changed there (a task ticked on its screen).
+            if tasksUnsent {
+                await pushTasks()
+            } else if !wasConnected || status.todosRev != readerTodosRev {
+                await loadTasks()
+            }
+            readerTodosRev = status.todosRev
             if !hasSeenReader {
                 hasSeenReader = true
                 defaults.set(true, forKey: Keys.seenReader)
@@ -148,6 +320,69 @@ final class NoteModel: ObservableObject {
             }
         } catch {
             link = .offline(reason: Self.reason(for: error))
+            linkFailure = (error as? URLError)?.code
+        }
+    }
+
+    // MARK: Finding a reader
+
+    /// Looks for a reader on this Wi-Fi: by its name first, then by asking
+    /// each address on the network.
+    func findReader() {
+        guard !isSearching else { return }
+        search = .running(0)
+        searchTask = Task { [weak self] in
+            let byName = await ReaderFinder.probe(ReaderFinder.defaultHost, timeout: 3)
+            guard !Task.isCancelled else { return }
+            if byName != nil {
+                self?.adopt(ReaderFinder.defaultHost)
+                return
+            }
+            guard ReaderFinder.wifiAddress() != nil else {
+                self?.search = .noWiFi
+                return
+            }
+            let found = await ReaderFinder.scan { [weak self] fraction in
+                guard let self, self.isSearching else { return }
+                self.search = .running(fraction)
+            }
+            guard !Task.isCancelled else { return }
+            if let found {
+                self?.adopt(found)
+            } else {
+                self?.search = .notFound
+            }
+        }
+    }
+
+    func stopSearch() {
+        searchTask?.cancel()
+        searchTask = nil
+        if isSearching {
+            search = .idle
+        }
+    }
+
+    private func adopt(_ found: String) {
+        search = .found(found)
+        connect(to: found)
+    }
+
+    /// Uses an address the person typed.
+    func useAddress(_ raw: String) {
+        let cleaned = ReaderClient.normalize(raw)
+        guard !cleaned.isEmpty else { return }
+        stopSearch()
+        search = .idle
+        connect(to: cleaned)
+    }
+
+    private func connect(to address: String) {
+        if address == host {
+            link = .checking
+            Task { await refresh() }
+        } else {
+            setHost(address)
         }
     }
 
@@ -217,6 +452,7 @@ final class NoteModel: ObservableObject {
         case .idle:
             problem = nil
             policy = SendPolicy()
+            meter.reset()
             Task { await dictation.start() }
         case .listening:
             Task { await dictation.stop() }
@@ -234,9 +470,24 @@ final class NoteModel: ObservableObject {
         }
     }
 
+    private func micChanged(to state: Dictation.State) {
+        micState = state
+        if state == .listening {
+            if listeningSince == nil {
+                listeningSince = Date()
+            }
+        } else {
+            listeningSince = nil
+        }
+        if state != .preparing {
+            modelDownload = nil
+        }
+    }
+
     private func gotPartial(_ text: String) {
-        partial = text
-        if policy.shouldSendPartial(text) {
+        let fixed = Corrections.apply(corrections, to: text)
+        partial = fixed
+        if policy.shouldSendPartial(fixed) {
             push()
         }
     }
@@ -244,11 +495,166 @@ final class NoteModel: ObservableObject {
     private func gotFinal(_ text: String) {
         partial = ""
         policy.sentFinal()
-        let phrase = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let phrase = Corrections.apply(corrections, to: text)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         if phrase.isEmpty {
             push()      // takes a stale half-phrase off the reader's screen
         } else {
-            note = Self.join(note, phrase)      // didSet sends it
+            let before = note
+            let after = Self.join(note, phrase)
+            lastPhrase = (before, after)
+            note = after        // didSet sends it
+            canUndo = true
+        }
+    }
+
+    /// Takes back the last dictated phrase.
+    func undoLastPhrase() {
+        guard let last = lastPhrase, note == last.after else { return }
+        lastPhrase = nil
+        note = last.before
+    }
+
+    // MARK: Saved notes
+
+    private func loadSavedNotes() async {
+        if let list = try? await client.savedNotes() {
+            take(list)
+        }
+    }
+
+    private func take(_ list: SavedNotes) {
+        savedNotes = list.notes
+        currentSavedID = list.current ?? 0
+        noteIsSaved = list.saved ?? false
+        if let rev = list.rev {
+            readerNoteRev = rev     // a swap this phone asked for is not news
+        }
+    }
+
+    /// Waits until the reader has the latest words, so that it keeps or swaps
+    /// the right page.
+    private func settle() async {
+        for _ in 0..<40 where sending || pending != nil {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        if unsent {
+            try? await client.setNote(textForReader, accents: readerDrawsAccents)
+            unsent = false
+        }
+    }
+
+    private func notesCommand(_ path: String, reload: Bool) {
+        Task { [weak self] in
+            guard let self else { return }
+            await self.settle()
+            do {
+                let list = try await self.client.notesCommand(path)
+                self.take(list)
+                if reload {
+                    await self.loadFromReader()
+                }
+            } catch ReaderError.http(507) {
+                self.problem = "The reader's saved notes are full. Delete one to make room."
+            } catch {
+                self.problem = "The reader didn't answer. Check it is on and try again."
+            }
+        }
+    }
+
+    /// Keeps the note in the reader's saved notes.
+    func saveNote() { notesCommand("/notes/save", reload: false) }
+
+    /// Keeps the note, then starts a blank one.
+    func newNote() { notesCommand("/notes/new", reload: true) }
+
+    /// Keeps the note, then opens a saved one to carry on with.
+    func openSavedNote(_ id: Int) { notesCommand("/notes/open?id=\(id)", reload: true) }
+
+    func deleteSavedNote(_ id: Int) { notesCommand("/notes/delete?id=\(id)", reload: id == currentSavedID) }
+
+    // MARK: Tasks
+
+    func addTask(_ text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, tasks.count < ReaderClient.maxTasks else { return }
+        tasks.append(ReaderTask(t: text, d: false))
+    }
+
+    func toggleTask(_ id: UUID) {
+        guard let index = tasks.firstIndex(where: { $0.id == id }) else { return }
+        tasks[index].d.toggle()
+    }
+
+    func clearFinishedTasks() {
+        tasks.removeAll { $0.d }
+    }
+
+    private func tasksChanged(from old: [ReaderTask]) {
+        guard tasks != old else { return }
+        if let data = try? JSONEncoder().encode(tasks) {
+            defaults.set(data, forKey: Keys.tasks)
+        }
+        guard !loadingTasks else { return }
+        tasksUnsent = true
+        // A short pause, so several quick changes go out as one.
+        tasksPush?.cancel()
+        tasksPush = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.pushTasks()
+        }
+    }
+
+    private func pushTasks() async {
+        guard isConnected, tasksUnsent else { return }
+        let sent = tasks
+        do {
+            try await client.setTasks(sent, accents: readerDrawsAccents)
+            if tasks == sent {
+                tasksUnsent = false
+            }
+        } catch {
+            // Left unsent; refresh() tries again when the reader answers.
+        }
+    }
+
+    private func loadTasks() async {
+        guard let fetched = try? await client.tasks(), !tasksUnsent else { return }
+        // A reader with no tasks meeting a phone that has some: the phone's go to the reader.
+        if fetched.isEmpty && !tasks.isEmpty {
+            tasksUnsent = true
+            await pushTasks()
+            return
+        }
+        // Keep each row's identity where the text is unchanged, so the list doesn't jump.
+        var merged: [ReaderTask] = []
+        for (index, item) in fetched.enumerated() {
+            var task = item
+            if index < tasks.count, tasks[index].t == item.t {
+                task.id = tasks[index].id
+            }
+            merged.append(task)
+        }
+        loadingTasks = true
+        tasks = merged
+        loadingTasks = false
+    }
+
+    // MARK: Names and words
+
+    func addCorrection(heard: String, meant: String) {
+        let heard = heard.trimmingCharacters(in: .whitespacesAndNewlines)
+        let meant = meant.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !heard.isEmpty, !meant.isEmpty else { return }
+        var list = corrections.filter { $0.heard.caseInsensitiveCompare(heard) != .orderedSame }
+        list.append(Correction(heard: heard, meant: meant))
+        corrections = list
+    }
+
+    private func saveCorrections() {
+        if let data = try? JSONEncoder().encode(corrections) {
+            defaults.set(data, forKey: Keys.corrections)
         }
     }
 
@@ -256,6 +662,10 @@ final class NoteModel: ObservableObject {
 
     private func noteChanged(from old: String) {
         guard note != old else { return }
+        if let last = lastPhrase, note != last.after {
+            lastPhrase = nil
+        }
+        canUndo = lastPhrase != nil
         defaults.set(note, forKey: Keys.note)
         if !loading {
             push()
@@ -309,6 +719,7 @@ final class NoteModel: ObservableObject {
                 self.pending = nil
                 if let failure {
                     self.link = .offline(reason: Self.reason(for: failure))
+                    self.linkFailure = (failure as? URLError)?.code
                 }
             }
         }

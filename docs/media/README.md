@@ -6,7 +6,7 @@ Images used in the main README:
 - `demo-weather.gif`: Ask Claude with web search
 - `demo-christmas.gif`: Ask Claude using today's date
 - `screens/notes-save.png`, `notes-saved.png`, `all-notes.png`: the saved-notes screens, rendered from the real firmware by `make-stills.sh`
-- `app/bolovaat-screens.png`: the iPhone app's main screen and Settings. A drawing (`app/bolovaat-screens.html`, opened in a browser and captured at 2x), not a screenshot. Replace it with real screenshots when there are some.
+- `app/bolovaat-screens.png`: the iPhone app's Notes and Tasks screens. Real screenshots from an iPhone (December 2026), cropped to the phone and set side by side.
 
 Keep GIFs under about 3 MB: 340px wide at 8 fps with a 64-color palette works well. The ffmpeg command is at the bottom of this file.
 

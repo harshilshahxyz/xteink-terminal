@@ -9,10 +9,63 @@ struct ReaderStatus: Decodable {
     }
 
     let ok: Bool?
+    /// "xteink_x4_pro" on X4 Pro Terminal firmware. This is how a search tells
+    /// a reader from a printer or a router.
+    let device: String?
     let mode: String?
     let battery: Battery?
     /// True on firmware that draws accented letters. Absent on older firmware.
     let accents: Bool?
+    /// The reader's number address, like "192.168.1.20".
+    let ip: String?
+    /// How strongly the reader hears the Wi-Fi, in dBm. Closer to zero is stronger.
+    let rssi: Double?
+
+    struct Note: Decodable {
+        /// The saved note on the reader's page; 0 when the page isn't saved yet.
+        let id: Int?
+        /// Changes whenever the reader swaps its page for another note.
+        let rev: Int?
+        let saved: Bool?
+        let count: Int?
+    }
+    /// Saved-notes state. Absent on firmware that keeps a single note.
+    let note: Note?
+    /// Changes whenever the reader's task list changes, from anywhere.
+    let todosRev: Int?
+}
+
+/// One of the reader's saved notes, as GET /notes lists it.
+struct SavedNote: Decodable, Identifiable, Equatable {
+    let id: Int
+    /// The note's first line.
+    let title: String?
+    /// The start of the rest of it. Absent on the first saved-notes firmware.
+    let preview: String?
+    /// When it was last saved, seconds since 1970. 0 if the reader's clock wasn't set.
+    let updated: Double?
+    let chars: Int?
+}
+
+/// What GET /notes and the /notes/... commands answer with.
+struct SavedNotes: Decodable {
+    /// The saved note on the reader's page; 0 when the page isn't saved yet.
+    let current: Int?
+    let saved: Bool?
+    let rev: Int?
+    let max: Int?
+    let notes: [SavedNote]
+}
+
+/// One task, in the shape the reader's /todos uses: {"t": "Buy milk", "d": false}.
+struct ReaderTask: Codable, Identifiable, Equatable {
+    var id = UUID()     // for this app's lists only; the reader has no ids
+    var t: String
+    var d: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case t, d
+    }
 }
 
 enum ReaderError: LocalizedError {
@@ -32,7 +85,7 @@ enum ReaderError: LocalizedError {
 /// Talks to the X4 Pro Terminal firmware over Wi-Fi, the same way its control
 /// page does. Routes (native-firmware/x4pro-terminal/firmware/src/main.cpp):
 ///
-///     GET  /status   JSON: mode, battery, whether accents are drawn, ...
+///     GET  /status   JSON: mode, battery, address, whether accents are drawn, ...
 ///     GET  /text     the saved note, plain text
 ///     POST /text     replace the note (the reader saves it about 3 s after the last change)
 ///
@@ -94,6 +147,48 @@ final class ReaderClient {
         try Self.check(response)
     }
 
+    // MARK: Saved notes
+
+    func savedNotes() async throws -> SavedNotes {
+        let (data, response) = try await session.data(from: try url("/notes"))
+        try Self.check(response)
+        return try JSONDecoder().decode(SavedNotes.self, from: data)
+    }
+
+    /// POST /notes/save, /notes/new, /notes/open?id=3 or /notes/delete?id=3.
+    /// Each answers with the list as it now stands.
+    func notesCommand(_ path: String) async throws -> SavedNotes {
+        var request = URLRequest(url: try url(path))
+        request.httpMethod = "POST"
+        let (data, response) = try await session.data(for: request)
+        try Self.check(response)
+        return try JSONDecoder().decode(SavedNotes.self, from: data)
+    }
+
+    // MARK: Tasks
+
+    /// The reader keeps up to this many tasks.
+    static let maxTasks = 40
+
+    func tasks() async throws -> [ReaderTask] {
+        let (data, response) = try await session.data(from: try url("/todos"))
+        try Self.check(response)
+        return try JSONDecoder().decode([ReaderTask].self, from: data)
+    }
+
+    /// Replaces the reader's task list and shows it on the reader.
+    func setTasks(_ tasks: [ReaderTask], accents: Bool) async throws {
+        var request = URLRequest(url: try url("/todos"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let shaped = tasks.prefix(Self.maxTasks).map {
+            ReaderTask(t: ReaderText.forReader($0.t, accents: accents), d: $0.d)
+        }
+        request.httpBody = try JSONEncoder().encode(Array(shaped))
+        let (_, response) = try await session.data(for: request)
+        try Self.check(response)
+    }
+
     private func url(_ path: String) throws -> URL {
         guard !host.isEmpty, let url = URL(string: "http://\(host)\(path)") else {
             throw ReaderError.badHost
@@ -105,6 +200,124 @@ final class ReaderClient {
         guard let http = response as? HTTPURLResponse else { return }
         guard (200..<300).contains(http.statusCode) else {
             throw ReaderError.http(http.statusCode)
+        }
+    }
+}
+
+/// Finds a reader on the Wi-Fi this iPhone is on.
+///
+/// Every reader answers to the name x4pro.local, but some routers don't pass
+/// that kind of name along. So the search can also ask each address on the
+/// network in turn, and keep the one that answers GET /status as a reader.
+enum ReaderFinder {
+    /// The name every reader answers to (HOSTNAME in the firmware).
+    static let defaultHost = "x4pro.local"
+    /// What the firmware calls itself in GET /status.
+    static let deviceName = "xteink_x4_pro"
+    /// How many addresses are asked at once.
+    private static let parallel = 40
+
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.waitsForConnectivity = false
+        config.timeoutIntervalForResource = 6
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }()
+
+    /// Asks one address whether it is a reader. nil when it isn't one, or when
+    /// it doesn't answer in time.
+    static func probe(_ host: String, timeout: TimeInterval) async -> ReaderStatus? {
+        guard let url = URL(string: "http://\(host)/status") else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = timeout
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+            let status = try JSONDecoder().decode(ReaderStatus.self, from: data)
+            return status.device == deviceName ? status : nil
+        } catch {
+            return nil
+        }
+    }
+
+    /// This iPhone's own address on Wi-Fi, as a number. nil when Wi-Fi is off
+    /// or not joined to a network.
+    static func wifiAddress() -> UInt32? {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0 else { return nil }
+        defer { freeifaddrs(list) }
+        var cursor = list
+        while let item = cursor {
+            let entry = item.pointee
+            cursor = entry.ifa_next
+            // en0 is Wi-Fi on an iPhone.
+            guard String(cString: entry.ifa_name) == "en0",
+                  (Int32(entry.ifa_flags) & IFF_UP) != 0,
+                  let address = entry.ifa_addr,
+                  address.pointee.sa_family == sa_family_t(AF_INET) else { continue }
+            let raw = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
+                $0.pointee.sin_addr.s_addr
+            }
+            return UInt32(bigEndian: raw)
+        }
+        return nil
+    }
+
+    /// The other addresses on this iPhone's network: the 253 that share the
+    /// first three numbers of the phone's own address, which is the whole
+    /// network on a home router.
+    static func neighbours() -> [String] {
+        guard let own = wifiAddress() else { return [] }
+        let base = own & 0xFFFF_FF00
+        var hosts: [String] = []
+        for last in UInt32(1)...UInt32(254) where (base | last) != own {
+            hosts.append(dotted(base | last))
+        }
+        return hosts
+    }
+
+    static func dotted(_ value: UInt32) -> String {
+        "\((value >> 24) & 0xFF).\((value >> 16) & 0xFF).\((value >> 8) & 0xFF).\(value & 0xFF)"
+    }
+
+    /// Asks every address on the network, a few dozen at a time. Returns the
+    /// address of the first reader that answers, or nil when none does.
+    /// `progress` gets how far through the network the search is, 0 to 1.
+    static func scan(progress: @escaping @MainActor @Sendable (Double) -> Void) async -> String? {
+        let hosts = neighbours()
+        guard !hosts.isEmpty else { return nil }
+        let total = Double(hosts.count)
+        return await withTaskGroup(of: (String, Bool).self, returning: String?.self) { group in
+            var waiting = hosts.makeIterator()
+            var started = 0
+            while started < parallel, let host = waiting.next() {
+                group.addTask {
+                    let status = await ReaderFinder.probe(host, timeout: 1.5)
+                    return (host, status != nil)
+                }
+                started += 1
+            }
+            var done = 0.0
+            while let (host, isReader) = await group.next() {
+                if isReader {
+                    group.cancelAll()
+                    return host
+                }
+                done += 1
+                await progress(done / total)
+                if Task.isCancelled {
+                    group.cancelAll()
+                    return nil
+                }
+                if let another = waiting.next() {
+                    group.addTask {
+                        let status = await ReaderFinder.probe(another, timeout: 1.5)
+                        return (another, status != nil)
+                    }
+                }
+            }
+            return nil
         }
     }
 }

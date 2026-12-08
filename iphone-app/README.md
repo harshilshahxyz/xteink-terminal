@@ -10,43 +10,66 @@ later), so there is no computer in the loop and no cloud account. A microphone
 plugged into the phone, like a clip-on lavalier, is used automatically.
 
 <p align="center">
-  <img src="../docs/media/app/bolovaat-screens.png" width="560" alt="Two iPhone screens: bolovaat listening with a live waveform, and its Settings">
+  <img src="../docs/media/app/bolovaat-screens.png" width="560" alt="Two iPhone screenshots. Left: the Notes screen with the reader connected at 92% battery, an empty note, and the mic button. Right: the Tasks tab with an Add a task field.">
 </p>
-<p align="center"><sub>Drawn from the build now in testing. The source here is one step behind it: same job, plainer screen.</sub></p>
+<p align="center"><sub>Screenshots from an iPhone, with an X4 Pro connected.</sub></p>
 
 **Status: early (v1).** It builds and runs on a real iPhone (checked on iOS 27
 against a real X4 Pro): typed and dictated notes reach the reader. Dictation
-gets ordinary sentences right and unusual names wrong; a list of name fixes is
-in the build now in testing.
+gets ordinary sentences right and unusual names wrong, which is what the list
+of name fixes is for. The saved-notes list, the Tasks tab and the reader finder
+are new and have had little use yet.
 
 ## What v1 does
 
-- One note, shown on the phone and mirrored to the reader's **Notes** screen.
+**Notes**
+
+- A note, shown on the phone and mirrored to the reader's **Notes** screen.
 - Tap the mic and talk. The phrase still being worked out is gray; it turns
-  solid once it settles. Tap again to stop.
+  solid once it settles. Tap again to stop. A waveform shows the microphone's
+  real loudness while it listens, and **Undo** takes back the last phrase.
 - It uses Apple's newer speech model where the phone supports it, and the one
   behind keyboard dictation on older phones.
-- Type or edit the note by hand when the mic is off. Edits go to the reader too.
-- The note is kept on the phone between launches. If the phone's note is empty
-  when it first finds the reader, it loads the reader's saved note.
-- If the reader drops off Wi-Fi, the phone keeps the note and sends the latest
-  version when the reader is back.
-- A reader is optional. Without one the note stays on the phone, and the status
-  line at the top offers to set a reader up.
-- Settings (gear): reader address and why it can't be reached, replace the
-  phone's note with the reader's, clear the note in both places, and links to
-  the privacy policy and support page.
+- Type or edit the note by hand when the mic is off (the keyboard button).
+  Edits go to the reader too.
+- **Names and words** (in Settings): when dictation keeps writing a name
+  wrong, add what it writes and what you mean, and it is fixed as you talk.
+- The note is kept on the phone between launches. If the reader drops off
+  Wi-Fi, the phone sends the latest version when the reader is back.
+
+**More than one note** (needs the reader; saved notes are kept on it)
+
+- With a reader connected, the Notes screen gets the reader's three controls:
+  **All notes**, **Save** and **New note**. All notes lists the reader's saved
+  notes: tap one to open it and carry on, swipe left to delete it.
+- If you switch notes on the reader itself, the phone follows within a few
+  seconds.
+
+**Tasks**
+
+- A second tab with the reader's task list. Add tasks, tap to tick them off,
+  swipe to delete, **Clear finished**. Ticking a task on the reader ticks it on
+  the phone, and the other way round. Without a reader the list is kept on the
+  phone.
+
+**The reader**
+
+- A reader is optional. Without one the note stays on the phone.
+- Tap the status card at the top to find a reader: the app tries
+  `x4pro.local`, then asks each address on your Wi-Fi which one is a reader.
+  The same screen says why a reader can't be reached, lists what to check, and
+  walks through setting up a new one. Once connected it shows the reader's
+  address, battery and Wi-Fi signal, and links to its control page.
 
 Not in v1:
 
 - **Bluetooth.** The firmware already has a
   [Bluetooth text link](../native-firmware/x4pro-terminal/README.md#bluetooth-protocol)
   that works without Wi-Fi. This app doesn't use it yet.
-- The reader's live captions view, setting up the reader's Wi-Fi from the
-  phone, and listening with the phone locked.
-- **The reader's saved notes.** The reader can keep more than one note now. The
-  app writes to whichever note is on the reader's page; it doesn't list the
-  saved ones or follow a switch made on the reader yet.
+- **Setting up the reader's Wi-Fi from the phone.** For now you join the
+  reader's `X4-Terminal-Setup` network in the iPhone's own Wi-Fi settings.
+- The reader's live captions view, the timer, and listening with the phone
+  locked.
 
 ## Run it on your iPhone
 
@@ -70,9 +93,9 @@ on iOS 26 or later.
    first time you tap the mic, iOS downloads the speech model for your language,
    which can take a minute.
 
-The phone and the reader have to be on the same Wi-Fi. The dot in the status
-line at the top of the app turns green when it finds the reader at
-`x4pro.local`.
+The phone and the reader have to be on the same Wi-Fi. The card at the top of
+the app turns green when it finds the reader. If it doesn't, tap the card and
+then **Find my reader**.
 
 ## How it talks to the reader
 
@@ -100,10 +123,10 @@ no change:
 | File | What |
 |---|---|
 | `bolovaat/Dictation.swift` | Microphone and on-device speech-to-text |
-| `bolovaat/ReaderClient.swift` | The HTTP calls to the reader |
+| `bolovaat/ReaderClient.swift` | The HTTP calls to the reader (note, saved notes, tasks), and the search for a reader on the Wi-Fi |
 | `bolovaat/ReaderText.swift` | Shaping text into what the reader's fonts can show |
-| `bolovaat/NoteModel.swift` | The note, the link to the reader, and when to send |
-| `bolovaat/ContentView.swift` | The screen and the settings sheet |
+| `bolovaat/NoteModel.swift` | The note, saved notes, tasks, name fixes, the link to the reader, and when to send |
+| `bolovaat/ContentView.swift` | Every screen: Notes, All notes, Tasks, Settings, the reader screen, Names and words |
 | `bolovaat/Info.plist` | Permission messages, permission to use plain HTTP on the local network, and the export-compliance answer (no encryption of its own) |
 | `bolovaat/Assets.xcassets` | The app icon and the accent colour |
 | `bolovaat/PrivacyInfo.xcprivacy` | Apple's privacy manifest: no tracking, no data collected, and the app's own saved settings |
@@ -127,13 +150,17 @@ and `PrivacyInfo.xcprivacy` together.
   for the screen-sharing pill at the top of the phone to go away, and tap the
   mic on the phone itself.
 - **A name comes out wrong every time.** The speech model spells what it hears
-  the common way. Fix it by hand for now; the build in testing has a list of
-  fixes that are applied as you talk.
-- **"Can't reach the reader".** Settings (the gear) says why. "No answer" usually
-  means the reader is off or asleep: press its power button. Otherwise check
-  both are on the same Wi-Fi, and that the app is allowed under Settings >
-  Privacy & Security > Local Network. If `x4pro.local` still doesn't work, put
-  the number address from the reader's start screen into the app's settings.
+  the common way. In the app's Settings, open **Names and words** and add what
+  it writes and what you mean. A different mishearing needs its own entry.
+- **"Can't reach the reader".** Tap the card at the top: the reader screen says
+  why. "Nothing answered" usually means the reader is off or asleep: press its
+  power button. Otherwise check both are on the same Wi-Fi, and that the app is
+  allowed under Settings > Privacy & Security > Local Network. Then tap **Find
+  my reader**, which looks for it by address when the name `x4pro.local`
+  doesn't work on your network.
+- **All notes, Save and New note don't appear.** They need a reader that is
+  connected and running firmware with saved notes. Update the reader from the
+  [installer page](https://harshilshahxyz.github.io/xteink-terminal/).
 - **The mic stays on "Getting ready".** The first time, iOS downloads the speech
   model, which can take a minute. Tap the button again to cancel. In the iOS
   Simulator this step never finishes; use a real iPhone for dictation.
