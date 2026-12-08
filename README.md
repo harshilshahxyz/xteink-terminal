@@ -68,11 +68,16 @@ The sidebar's **reader mirror** shows the exact image on the e-ink screen, sent 
 ## Talk to it: bolovaat for iPhone
 
 <p align="center">
-  <img src="docs/media/app/bolovaat-screens.png" width="620" alt="Two iPhone screens. Left: bolovaat listening, with a note, the phrase being heard in gray, a live waveform and a stop button. Right: Settings with the reader connected, names and words, note actions and about.">
+  <img src="docs/media/app/bolovaat-screens.png" width="620" alt="Two iPhone screenshots. Left: the Notes screen with the reader connected at 92% battery, an empty note, and the mic button. Right: the Tasks tab with an Add a task field.">
 </p>
-<p align="center"><sub>Drawn from the build now in testing, which adds a reader finder, fixes for names, and the live waveform. The source in <a href="iphone-app/"><code>iphone-app/</code></a> gets them once that build is confirmed on a phone.</sub></p>
+<p align="center"><sub>bolovaat on an iPhone with an X4 Pro connected: Notes and Tasks.</sub></p>
 
 [bolovaat](https://bolovaat.com/) turns the iPhone into the reader's microphone and keyboard. Tap the mic and talk; the words appear on the phone and, a second or two later, on the reader's Notes page. Speech becomes text on the phone itself, so there is no account and nothing goes to a server. It also works with no reader at all, as a place to dictate and keep a note.
+
+- **Notes:** talk or type; a list of fixes handles the names dictation gets wrong.
+- **More than one note:** All notes, Save and New note, the same three controls as the reader, for the notes saved on it.
+- **Tasks:** the reader's task list on your phone. Tick a task on either one and the other follows.
+- **Finding the reader:** the app looks for it on your Wi-Fi by itself and says what is wrong when it can't reach it.
 
 It is not on the App Store yet. To run it now you need a Mac with Xcode and an iPhone on iOS 26 or later:
 
@@ -147,9 +152,9 @@ No `usbmodem` port? See [Troubleshooting](native-firmware/x4pro-terminal/README.
 
 The reader started as a screen you type to from a browser. The direction now is to make it something you can talk to, with your phone as its microphone and keyboard.
 
-- **Now:** [bolovaat](iphone-app/) on an iPhone. Talk or type, and the note lands on the reader over Wi-Fi. The reader keeps more than one note.
-- **Next:** the app finding the reader by itself, fixing the names dictation gets wrong, and showing the reader's saved notes. Then the same app over Bluetooth, so it works away from Wi-Fi; the X4 Pro firmware already has the [Bluetooth text link](native-firmware/x4pro-terminal/README.md#bluetooth-protocol) for it.
-- **After that:** setting up the reader's Wi-Fi from the phone, and live captions from the phone's microphone.
+- **Now:** [bolovaat](iphone-app/) on an iPhone. Talk or type, and the note lands on the reader over Wi-Fi. The reader keeps more than one note, and the app lists them, shares the task list, and finds the reader by itself.
+- **Next:** setting up the reader's Wi-Fi from the phone, so a new reader never needs the iPhone's Wi-Fi settings. Then the same app over Bluetooth, so it works away from Wi-Fi; the X4 Pro firmware already has the [Bluetooth text link](native-firmware/x4pro-terminal/README.md#bluetooth-protocol) for it.
+- **After that:** the App Store, and live captions from the phone's microphone.
 
 ## Repository layout
 
@@ -162,7 +167,7 @@ native-firmware/
 mac-bridge/         tmux → reader bridge (works with both)
 iphone-app/         bolovaat: dictate on an iPhone, the note shows on the X4 Pro (early version)
 freeink-sdk/        Hardware layer for the X4 Pro (git submodule)
-docs/media/         Photos, demo clips, rendered screens, the app drawing
+docs/media/         Photos, demo clips, rendered screens, app screenshots
 .github/workflows/  CI: host test + firmware build, binaries attached to releases
 ```
 

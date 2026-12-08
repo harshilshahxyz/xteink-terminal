@@ -1,11 +1,24 @@
 import SwiftUI
 import UIKit
 
-/// The bolovaat colours, the same ones the website uses.
+/// The app's one colour: the terracotta of the mic button.
 private enum Brand {
-    static let terracotta = Color(red: 0.722, green: 0.169, blue: 0.067)   // #B82B11
-    static let saffron = Color(red: 0.949, green: 0.604, blue: 0.141)      // #F29A24
-    static let espresso = Color(red: 0.176, green: 0.082, blue: 0.051)     // #2D150D
+    static let accent = Color(red: 0.729, green: 0.239, blue: 0.133)    // #BA3D22
+}
+
+/// A white round button face with a soft shadow, as on the main screen.
+private struct RoundIcon: View {
+    let symbol: String
+    var size: CGFloat = 54
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.36, weight: .medium))
+            .foregroundStyle(.primary)
+            .frame(width: size, height: size)
+            .background(Color(.secondarySystemGroupedBackground), in: Circle())
+            .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 2)
+    }
 }
 
 struct ContentView: View {
@@ -13,47 +26,17 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var editing: Bool
     @State private var showSettings = false
+    @State private var showReader = false
+    @State private var showAllNotes = false
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                statusRow
-                Divider()
-                if model.micState == .idle {
-                    editor
-                } else {
-                    liveText
-                }
-                if let problem = model.problem {
-                    Text(problem)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                }
-                micBar
-            }
-            .navigationTitle("bolovaat")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                    .accessibilityLabel("Settings")
-                }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") { editing = false }
-                }
-            }
-            .sheet(isPresented: $showSettings) {
-                SettingsSheet(model: model)
-            }
+        TabView {
+            notesTab
+                .tabItem { Label("Notes", systemImage: "note.text") }
+            TasksView(model: model)
+                .tabItem { Label("Tasks", systemImage: "checklist") }
         }
+        .tint(Brand.accent)
         .task {
             await model.run()
         }
@@ -68,54 +51,189 @@ struct ContentView: View {
         }
     }
 
-    // MARK: Reader status
-
-    /// The reader is optional. Until this phone has reached one, the row says so
-    /// calmly and offers to set one up; the full reason is in Settings.
-    private var statusRow: some View {
-        Button {
-            showSettings = true
-        } label: {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(statusColor)
-                    .frame(width: 8, height: 8)
-                Text(statusText)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-                Spacer()
-                if !model.hasSeenReader && !model.isConnected {
-                    Text("Set up")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
+    private var notesTab: some View {
+        NavigationStack {
+            VStack(spacing: 14) {
+                header
+                readerCard
+                if showsNoteBar {
+                    noteBar
+                }
+                noteCard
+                if let problem = model.problem {
+                    problemBanner(problem)
+                }
+                // While the keyboard is up, the note gets the room.
+                if !editing {
+                    controls
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 8)
+            .background(Color(.systemGroupedBackground).ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { editing = false }
+                }
+            }
+            .navigationDestination(isPresented: $showSettings) {
+                SettingsView(model: model)
+            }
+            .navigationDestination(isPresented: $showReader) {
+                ReaderSetupView(model: model)
+            }
+            .navigationDestination(isPresented: $showAllNotes) {
+                SavedNotesView(model: model)
+            }
+        }
+    }
+
+    // MARK: Saved notes bar
+
+    /// The same three controls as the reader's Notes page: All notes, Save and
+    /// New note. They need a reader that keeps more than one note.
+    private var showsNoteBar: Bool {
+        model.isConnected && model.readerKeepsNotes && !editing
+            && (!model.note.isEmpty || !model.savedNotes.isEmpty)
+    }
+
+    private var noteBar: some View {
+        HStack(spacing: 8) {
+            if !model.savedNotes.isEmpty {
+                Button {
+                    showAllNotes = true
+                } label: {
+                    Label("All notes", systemImage: "chevron.left")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer(minLength: 4)
+            if !model.note.isEmpty {
+                if model.noteIsSaved {
+                    Label("Saved", systemImage: "checkmark")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                } else {
+                    Button {
+                        model.saveNote()
+                    } label: {
+                        Text("Save")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button {
+                    model.newNote()
+                } label: {
+                    Label("New note", systemImage: "plus")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.primary, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(model.micState != .idle)
+            }
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("bolovaat")
+                    .font(.system(size: 34, weight: .bold))
+                Text("Your voice, on your reader.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button {
+                editing = false
+                showSettings = true
+            } label: {
+                RoundIcon(symbol: "gearshape", size: 48)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Settings")
+        }
+        .padding(.top, 8)
+    }
+
+    // MARK: Reader status
+
+    /// The reader is optional. This card says how it is doing in a few words
+    /// and opens the reader screen, which does the finding and the fixing.
+    private var readerCard: some View {
+        Button {
+            editing = false
+            showReader = true
+        } label: {
+            HStack(spacing: 14) {
+                Circle()
+                    .fill(statusColor)
+                    .frame(width: 11, height: 11)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(statusTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(statusDetail)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 13)
+            .frame(maxWidth: .infinity)
+            .background(statusColor.opacity(0.14),
+                        in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Opens reader settings")
+        .accessibilityHint("Opens the reader screen")
     }
 
-    private var statusText: String {
+    private var statusTitle: String {
         switch model.link {
         case .checking:
-            if model.hasSeenReader {
-                return "Looking for the reader at \(model.host)"
-            }
-            return "Looking for an e-ink reader on this Wi-Fi"
-        case .offline(let reason):
-            if model.hasSeenReader {
-                return "Can't reach the reader at \(model.host): \(reason)"
-            }
-            return "No e-ink reader connected. Your note stays on this iPhone."
+            return "Looking for your reader"
+        case .offline:
+            return model.hasSeenReader ? "Can't reach the reader" : "Add an e-ink reader"
+        case .connected:
+            return "Reader connected"
+        }
+    }
+
+    private var statusDetail: String {
+        switch model.link {
+        case .checking:
+            return model.host
+        case .offline:
+            return model.hasSeenReader ? "Tap to fix it" : "Optional. Tap to set one up."
         case .connected(let battery):
             if let battery {
-                return "Reader connected, battery \(battery)%"
+                return "\(model.host) · Battery \(battery)%"
             }
-            return "Reader connected"
+            return model.host
         }
     }
 
@@ -129,19 +247,53 @@ struct ContentView: View {
 
     // MARK: The note
 
+    private var noteCard: some View {
+        ZStack(alignment: .bottomTrailing) {
+            Group {
+                if model.micState == .idle {
+                    editor
+                } else {
+                    liveText
+                }
+            }
+            if model.canUndo && !editing {
+                Button {
+                    model.undoLastPhrase()
+                } label: {
+                    Label("Undo", systemImage: "arrow.uturn.backward")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color(.tertiarySystemFill), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(12)
+                .accessibilityLabel("Undo the last phrase")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(.secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
     /// Editable when the mic is off.
     private var editor: some View {
         TextEditor(text: $model.note)
             .focused($editing)
-            .font(.body)
-            .padding(.horizontal, 12)
-            .padding(.top, 4)
+            .font(.title3)
+            .lineSpacing(3)
+            .scrollContentBackground(.hidden)
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
             .overlay(alignment: .topLeading) {
                 if model.note.isEmpty {
                     Text("Tap the mic and talk, or type here.")
+                        .font(.title3)
                         .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 17)
-                        .padding(.top, 12)
+                        .padding(.horizontal, 19)
+                        .padding(.top, 18)
                         .allowsHitTesting(false)
                 }
             }
@@ -164,9 +316,11 @@ struct ContentView: View {
                         .frame(height: 1)
                         .id("end")
                 }
-                .font(.body)
+                .font(.title3)
+                .lineSpacing(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
+                .padding(.horizontal, 19)
+                .padding(.vertical, 18)
             }
             .onAppear {
                 proxy.scrollTo("end", anchor: .bottom)
@@ -180,7 +334,29 @@ struct ContentView: View {
         }
     }
 
-    // MARK: Mic
+    private func problemBanner(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text(text)
+                .font(.footnote)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                model.problem = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
+        }
+        .padding(14)
+        .background(Color.orange.opacity(0.14),
+                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    // MARK: Controls
 
     private var micWorking: Bool {
         model.micState == .preparing || model.micState == .stopping
@@ -195,125 +371,844 @@ struct ContentView: View {
         }
     }
 
-    private var micBar: some View {
-        VStack(spacing: 8) {
-            Button {
-                editing = false
-                model.toggleMic()
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(model.micState == .listening ? Brand.saffron : Brand.terracotta)
-                        .frame(width: 76, height: 76)
-                    if micWorking {
-                        ProgressView()
-                            .tint(.white)
-                    } else {
-                        Image(systemName: model.micState == .listening ? "stop.fill" : "mic.fill")
-                            .font(.system(size: 30, weight: .semibold))
-                            .foregroundStyle(model.micState == .listening ? Brand.espresso : Color.white)
-                    }
+    private var controls: some View {
+        VStack(spacing: 10) {
+            // The waveform is the microphone's real loudness, so it moves only
+            // when the phone can hear something.
+            if model.micState == .listening {
+                WaveformView(meter: model.meter)
+                    .frame(height: 36)
+                    .padding(.horizontal, 8)
+            }
+
+            HStack {
+                Button {
+                    editing = true
+                } label: {
+                    RoundIcon(symbol: "keyboard")
+                }
+                .buttonStyle(.plain)
+                .disabled(model.micState != .idle)
+                .accessibilityLabel("Type")
+
+                Spacer()
+                micButton
+                Spacer()
+
+                ShareLink(item: model.note) {
+                    RoundIcon(symbol: "square.and.arrow.up")
+                }
+                .buttonStyle(.plain)
+                .disabled(model.note.isEmpty)
+                .accessibilityLabel("Share the note")
+            }
+            .padding(.horizontal, 26)
+
+            micCaption
+        }
+        .padding(.top, 4)
+    }
+
+    private var micButton: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            model.toggleMic()
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(Brand.accent)
+                    .frame(width: 92, height: 92)
+                    .shadow(color: Brand.accent.opacity(0.35), radius: 14, x: 0, y: 6)
+                if micWorking {
+                    ProgressView()
+                        .tint(.white)
+                } else {
+                    Image(systemName: model.micState == .listening ? "stop.fill" : "mic.fill")
+                        .font(.system(size: 34, weight: .semibold))
+                        .foregroundStyle(.white)
                 }
             }
-            .disabled(model.micState == .stopping)
-            .accessibilityLabel(micLabel)
+        }
+        .buttonStyle(.plain)
+        .disabled(model.micState == .stopping)
+        .accessibilityLabel(micLabel)
+    }
 
-            Text(micCaption)
+    @ViewBuilder
+    private var micCaption: some View {
+        if model.micState == .listening, let since = model.listeningSince {
+            HStack(spacing: 6) {
+                Text(since, style: .timer)
+                    .monospacedDigit()
+                    .fixedSize()
+                Text("Listening. Tap to stop.")
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        } else {
+            Text(micCaptionText)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         }
-        .padding(.vertical, 14)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity)
-        .background(.bar)
     }
 
-    private var micCaption: String {
+    private var micCaptionText: String {
         switch model.micState {
-        case .idle: return "Tap to talk"
-        case .preparing: return "Getting ready. The first time, this downloads the speech model. Tap to cancel."
-        case .listening: return "Listening. Tap to stop."
-        case .stopping: return "Finishing the last phrase"
+        case .idle:
+            return "Tap to talk"
+        case .preparing:
+            if let fraction = model.modelDownload {
+                let percent = Int((fraction * 100).rounded())
+                return "Downloading the speech model: \(percent)%. This happens once. Tap to cancel."
+            }
+            return "Getting ready. Tap to cancel."
+        case .listening:
+            return "Listening. Tap to stop."
+        case .stopping:
+            return "Finishing the last phrase"
         }
+    }
+}
+
+// MARK: - All notes
+
+/// The reader's saved notes. Tap one to put it on the page and carry on.
+struct SavedNotesView: View {
+    @ObservedObject var model: NoteModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(model.savedNotes) { item in
+                    Button {
+                        model.openSavedNote(item.id)
+                        dismiss()
+                    } label: {
+                        row(item)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .onDelete { offsets in
+                    for index in offsets {
+                        model.deleteSavedNote(model.savedNotes[index].id)
+                    }
+                }
+            } footer: {
+                Text("These are kept on the reader. Tap a note to open it and carry on. Swipe left to delete one.")
+            }
+        }
+        .navigationTitle("All notes")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    model.newNote()
+                    dismiss()
+                } label: {
+                    Label("New note", systemImage: "plus")
+                }
+            }
+        }
+    }
+
+    private func row(_ item: SavedNote) -> some View {
+        let isOpen = item.id == model.currentSavedID
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(title(item))
+                .font(.body.weight(.semibold))
+                .lineLimit(1)
+            if let preview = item.preview, !preview.isEmpty {
+                Text(preview)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Text(isOpen ? "On the page now" : date(item))
+                .font(.footnote)
+                .foregroundStyle(isOpen ? Brand.accent : Color.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .padding(.vertical, 2)
+    }
+
+    private func title(_ item: SavedNote) -> String {
+        if let title = item.title, !title.isEmpty {
+            return title
+        }
+        return "Untitled"
+    }
+
+    private func date(_ item: SavedNote) -> String {
+        guard let updated = item.updated, updated > 0 else { return "" }
+        return Date(timeIntervalSince1970: updated).formatted(date: .abbreviated, time: .omitted)
+    }
+}
+
+// MARK: - Tasks
+
+/// The task list. It is the same list as the reader's Tasks screen: ticking a
+/// task there ticks it here, and the other way round.
+struct TasksView: View {
+    @ObservedObject var model: NoteModel
+    @State private var draft = ""
+    @FocusState private var adding: Bool
+
+    private var isFull: Bool {
+        model.tasks.count >= ReaderClient.maxTasks
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(model.tasks) { task in
+                        Button {
+                            model.toggleTask(task.id)
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                Image(systemName: task.d ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3)
+                                    .foregroundStyle(task.d ? Brand.accent : Color.secondary)
+                                Text(task.t)
+                                    .strikethrough(task.d)
+                                    .foregroundStyle(task.d ? Color.secondary : Color.primary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .onDelete { offsets in
+                        model.tasks.remove(atOffsets: offsets)
+                    }
+
+                    HStack(spacing: 12) {
+                        Image(systemName: "plus.circle")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                        TextField(isFull ? "The list is full (40 tasks)" : "Add a task", text: $draft)
+                            .focused($adding)
+                            .submitLabel(.done)
+                            .onSubmit {
+                                addDraft()
+                            }
+                            .disabled(isFull)
+                    }
+                } footer: {
+                    Text(model.isConnected
+                         ? "This is the reader's task list. Tap a task here or on the reader to tick it off."
+                         : "Kept on this iPhone. With a reader connected, the list shows on its Tasks screen too.")
+                }
+            }
+            .navigationTitle("Tasks")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Clear finished") {
+                        model.clearFinishedTasks()
+                    }
+                    .disabled(!model.tasks.contains(where: { $0.d }))
+                }
+            }
+        }
+    }
+
+    private func addDraft() {
+        model.addTask(draft)
+        draft = ""
+        adding = true   // stay in the field for the next one
+    }
+}
+
+// MARK: - Waveform
+
+/// Bars for the last few seconds of microphone loudness, newest on the right.
+private struct WaveformView: View {
+    @ObservedObject var meter: LevelMeter
+
+    var body: some View {
+        GeometryReader { geometry in
+            let levels = meter.levels
+            let gap: CGFloat = 3
+            let barWidth = max(1, (geometry.size.width - gap * CGFloat(levels.count - 1)) / CGFloat(levels.count))
+            HStack(alignment: .center, spacing: gap) {
+                ForEach(levels.indices, id: \.self) { index in
+                    Capsule()
+                        .fill(Brand.accent)
+                        .frame(width: barWidth,
+                               height: max(3, WaveformView.height(levels[index]) * geometry.size.height))
+                }
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .center)
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// Loudness on a decibel scale, so quiet speech still shows: -50 dB is
+    /// flat and -8 dB fills the height.
+    static func height(_ rms: Float) -> CGFloat {
+        guard rms > 0 else { return 0 }
+        let decibels = 20 * log10(rms)
+        let share = (decibels + 50) / 42
+        return CGFloat(min(1, max(0, share)))
     }
 }
 
 // MARK: - Settings
 
-struct SettingsSheet: View {
+struct SettingsView: View {
     @ObservedObject var model: NoteModel
     @Environment(\.dismiss) private var dismiss
-    @State private var host = ""
     @State private var confirmClear = false
 
     private static let privacyURL = URL(string: "https://bolovaat.com/privacy.html")!
     private static let supportURL = URL(string: "https://bolovaat.com/support.html")!
     private static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
 
+    private var wordsDetail: String {
+        switch model.corrections.count {
+        case 0: return "None yet"
+        case 1: return "1 fix"
+        default: return "\(model.corrections.count) fixes"
+        }
+    }
+
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("x4pro.local", text: $host)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .onSubmit { model.setHost(host) }
-                    Text(model.linkDetail)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                } header: {
-                    Text("E-ink reader (optional)")
-                } footer: {
-                    Text("bolovaat can show your note on an Xteink X4 Pro reader running the X4 Pro Terminal firmware, on the same Wi-Fi as this iPhone. The address is usually x4pro.local. If that doesn't connect, use the number address the reader shows on its start screen, like 192.168.1.20.")
+        Form {
+            Section {
+                NavigationLink {
+                    ReaderSetupView(model: model)
+                } label: {
+                    readerRow
                 }
-
-                Section {
-                    Button("Replace with the note on the reader") {
-                        Task {
-                            await model.loadFromReader()
-                            dismiss()
-                        }
-                    }
-                    Button("Clear the note", role: .destructive) {
-                        confirmClear = true
-                    }
-                } footer: {
-                    Text("Clearing removes the note from this iPhone and from the reader.")
-                }
-
-                Section {
-                    Link("Privacy policy", destination: Self.privacyURL)
-                    Link("Help and support", destination: Self.supportURL)
-                    LabeledContent("Version", value: Self.version)
-                } header: {
-                    Text("About")
-                } footer: {
-                    Text("bolovaat doesn't collect your data. Speech is turned into text on this iPhone.")
-                }
+            } header: {
+                Text("Reader")
+            } footer: {
+                Text("bolovaat can show your note on an Xteink X4 Pro reader running the X4 Pro Terminal firmware, on the same Wi-Fi as this iPhone.")
             }
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        model.setHost(host)
+
+            Section {
+                NavigationLink {
+                    WordsView(model: model)
+                } label: {
+                    LabeledContent {
+                        Text(wordsDetail)
+                    } label: {
+                        Label("Names and words", systemImage: "textformat.abc")
+                            .foregroundStyle(.primary)
+                    }
+                }
+            } header: {
+                Text("Dictation")
+            } footer: {
+                Text("Teach bolovaat the names and words it gets wrong.")
+            }
+
+            Section {
+                Button {
+                    Task {
+                        await model.loadFromReader()
                         dismiss()
                     }
+                } label: {
+                    Label("Replace with reader note", systemImage: "arrow.left.arrow.right")
+                        .foregroundStyle(model.isConnected ? Color.primary : Color.secondary)
                 }
-            }
-            .confirmationDialog("Clear the note on this iPhone and on the reader?",
-                                isPresented: $confirmClear,
-                                titleVisibility: .visible) {
-                Button("Clear", role: .destructive) {
-                    model.clear()
-                    dismiss()
+                .disabled(!model.isConnected)
+                Button(role: .destructive) {
+                    confirmClear = true
+                } label: {
+                    Label("Clear note", systemImage: "trash")
+                        .foregroundStyle(.red)
                 }
+            } header: {
+                Text("Note")
+            } footer: {
+                Text("Clearing removes the note from this iPhone and from the reader.")
             }
-            .onAppear {
-                host = model.host
+
+            Section {
+                Link(destination: Self.privacyURL) {
+                    LinkRow(title: "Privacy policy", symbol: "doc.text")
+                }
+                Link(destination: Self.supportURL) {
+                    LinkRow(title: "Help and support", symbol: "questionmark.circle")
+                }
+                LabeledContent {
+                    Text(Self.version)
+                } label: {
+                    Label("Version", systemImage: "info.circle")
+                        .foregroundStyle(.primary)
+                }
+            } header: {
+                Text("About")
+            } footer: {
+                Text("bolovaat doesn't collect your data. Speech is turned into text on this iPhone.")
             }
         }
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("Clear the note on this iPhone and on the reader?",
+                            isPresented: $confirmClear,
+                            titleVisibility: .visible) {
+            Button("Clear", role: .destructive) {
+                model.clear()
+                dismiss()
+            }
+        }
+    }
+
+    /// The reader in one row: its address, and how the link is doing.
+    private var readerRow: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "ipad")
+                .font(.system(size: 22, weight: .regular))
+                .foregroundStyle(.primary)
+                .frame(width: 48, height: 48)
+                .background(Color(.tertiarySystemFill),
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(model.host)
+                    .font(.body.weight(.semibold))
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(readerColor)
+                        .frame(width: 9, height: 9)
+                    Text(readerLine)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var readerColor: Color {
+        switch model.link {
+        case .checking: return .gray
+        case .offline: return model.hasSeenReader ? .orange : .gray
+        case .connected: return .green
+        }
+    }
+
+    private var readerLine: String {
+        switch model.link {
+        case .checking:
+            return "Looking for it"
+        case .offline:
+            return model.hasSeenReader ? "Not connected" : "Not set up"
+        case .connected(let battery):
+            if let battery {
+                return "Connected · \(battery)%"
+            }
+            return "Connected"
+        }
+    }
+}
+
+/// A row that opens a web page: icon, title, and a chevron.
+private struct LinkRow: View {
+    let title: String
+    let symbol: String
+
+    var body: some View {
+        HStack {
+            Label(title, systemImage: symbol)
+                .foregroundStyle(.primary)
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+    }
+}
+
+// MARK: - Reader
+
+/// Finds the reader, says how the link is doing, and walks through setting up
+/// a new one.
+struct ReaderSetupView: View {
+    @ObservedObject var model: NoteModel
+    @Environment(\.openURL) private var openURL
+    @State private var address = ""
+
+    private static let installerURL = URL(string: "https://harshilshahxyz.github.io/xteink-terminal/")!
+
+    private enum Stage {
+        case connected, searching, checking, notFound, noWiFi, offline, fresh
+    }
+
+    private var stage: Stage {
+        if model.isConnected {
+            return .connected
+        }
+        switch model.search {
+        case .running: return .searching
+        case .notFound: return .notFound
+        case .noWiFi: return .noWiFi
+        case .found, .idle: break
+        }
+        if case .checking = model.link {
+            return .checking
+        }
+        return model.hasSeenReader ? .offline : .fresh
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                statusCard
+            }
+            if stage == .connected {
+                connectedSection
+            } else {
+                findSection
+                checksSection
+                newReaderSection
+            }
+            addressSection
+        }
+        .navigationTitle("E-ink reader")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            address = model.host
+            // The first time, look without being asked.
+            if !model.isConnected && !model.hasSeenReader && model.search == .idle {
+                model.findReader()
+            }
+        }
+        .onDisappear {
+            model.stopSearch()
+        }
+    }
+
+    // MARK: Status
+
+    private var statusCard: some View {
+        HStack(alignment: .top, spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(statusTint.opacity(0.16))
+                    .frame(width: 44, height: 44)
+                if stage == .searching || stage == .checking {
+                    ProgressView()
+                } else {
+                    Image(systemName: statusSymbol)
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(statusTint)
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(statusTitle)
+                    .font(.headline)
+                Text(statusDetail)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if case .running(let fraction) = model.search {
+                    ProgressView(value: fraction)
+                        .padding(.top, 4)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var statusTint: Color {
+        switch stage {
+        case .connected: return .green
+        case .notFound, .noWiFi, .offline: return .orange
+        case .searching, .checking, .fresh: return .gray
+        }
+    }
+
+    private var statusSymbol: String {
+        switch stage {
+        case .connected: return "checkmark"
+        case .notFound: return "questionmark"
+        case .noWiFi: return "wifi.slash"
+        case .offline: return "wifi.exclamationmark"
+        case .searching, .checking, .fresh: return "wifi"
+        }
+    }
+
+    private var statusTitle: String {
+        switch stage {
+        case .connected: return "Reader connected"
+        case .searching: return "Looking for your reader"
+        case .checking: return "Checking \(model.host)"
+        case .notFound: return "No reader answered"
+        case .noWiFi: return "This iPhone isn't on Wi-Fi"
+        case .offline: return "Can't reach the reader"
+        case .fresh: return "No reader set up"
+        }
+    }
+
+    private var statusDetail: String {
+        switch stage {
+        case .connected:
+            return "Your note shows on the reader's Notes screen as you talk or type."
+        case .searching:
+            return "Asking each address on this Wi-Fi. This takes up to 15 seconds."
+        case .checking:
+            return "One moment."
+        case .notFound:
+            return "Nothing on this Wi-Fi answered as a reader. Go through the list below, then search again."
+        case .noWiFi:
+            return "Join the same Wi-Fi as the reader, then search again."
+        case .offline:
+            return offlineAdvice
+        case .fresh:
+            return "bolovaat works without one. To show your note on an Xteink X4 Pro, find it below."
+        }
+    }
+
+    /// What the last failure most likely means, in plain words.
+    private var offlineAdvice: String {
+        if let code = model.linkFailure {
+            switch code {
+            case .timedOut:
+                return "Nothing answered at \(model.host). The reader may be asleep, or on a different Wi-Fi."
+            case .cannotFindHost, .dnsLookupFailed:
+                return "The name \(model.host) didn't lead anywhere on this Wi-Fi. Search below to find the reader by its number address."
+            case .notConnectedToInternet:
+                return "This iPhone isn't on Wi-Fi, or bolovaat isn't allowed to use the local network."
+            case .cannotConnectToHost:
+                return "Something is at \(model.host), but it didn't answer like a reader."
+            default:
+                break
+            }
+        }
+        if case .offline(let reason) = model.link {
+            return "\(model.host): \(reason)"
+        }
+        return "Something went wrong reaching \(model.host)."
+    }
+
+    // MARK: Connected
+
+    private var signalWords: String? {
+        guard let dbm = model.readerSignal else { return nil }
+        if dbm >= -60 { return "Strong" }
+        if dbm >= -72 { return "Good" }
+        return "Weak"
+    }
+
+    private var controlPage: URL? {
+        URL(string: "http://\(model.readerAddress ?? model.host)/")
+    }
+
+    private var connectedSection: some View {
+        Section {
+            LabeledContent("Address", value: model.readerAddress ?? model.host)
+            if case .connected(let battery) = model.link, let battery {
+                LabeledContent("Battery", value: "\(battery)%")
+            }
+            if let signal = signalWords {
+                LabeledContent("Wi-Fi signal", value: signal)
+            }
+            if let page = controlPage {
+                Link(destination: page) {
+                    Label("Open the reader's control page", systemImage: "safari")
+                }
+            }
+        } footer: {
+            Text("The control page has the reader's own settings: text size, the frontlight, tasks and the timer. To move the reader to a different Wi-Fi, use Reset Wi-Fi there.")
+        }
+    }
+
+    // MARK: Finding
+
+    private var findSection: some View {
+        Section {
+            if model.isSearching {
+                Button("Stop searching") {
+                    model.stopSearch()
+                }
+            } else {
+                Button {
+                    model.findReader()
+                } label: {
+                    Label(stage == .fresh ? "Find my reader" : "Search this Wi-Fi again",
+                          systemImage: "magnifyingglass")
+                }
+            }
+        } footer: {
+            Text("bolovaat asks the addresses on this Wi-Fi which one is a reader. The first time, iOS asks you to allow it to find devices on your local network.")
+        }
+    }
+
+    private var checksSection: some View {
+        Section {
+            TipRow(symbol: "power",
+                   title: "Wake the reader",
+                   detail: "If its screen says Off, press the power button. A reader that is off isn't on Wi-Fi.")
+            TipRow(symbol: "wifi",
+                   title: "Use the same Wi-Fi",
+                   detail: "The reader and this iPhone must be on the same network. Guest networks often keep devices apart.")
+            TipRow(symbol: "hand.raised",
+                   title: "Allow Local Network",
+                   detail: "bolovaat needs it to talk to the reader. Check that it is on in this app's settings.")
+            Button("Open bolovaat's settings") {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    openURL(url)
+                }
+            }
+        } header: {
+            Text("If it isn't found")
+        }
+    }
+
+    private var newReaderSection: some View {
+        Section {
+            StepRow(number: 1,
+                    title: "Install the reader software",
+                    detail: "On a computer, open the installer page in Chrome or Edge and plug the X4 Pro in with a USB-C cable. It takes about a minute.")
+            ShareLink(item: Self.installerURL) {
+                Label("Send the installer link to your computer", systemImage: "square.and.arrow.up")
+            }
+            StepRow(number: 2,
+                    title: "Join the reader to your Wi-Fi",
+                    detail: "When it restarts, the reader shows a network called X4-Terminal-Setup. On this iPhone, open Settings, then Wi-Fi, and join it. On the page that opens, pick your home Wi-Fi and type its password.")
+            StepRow(number: 3,
+                    title: "Come back here",
+                    detail: "Put this iPhone back on your home Wi-Fi, then tap Find my reader.")
+        } header: {
+            Text("Setting up a new reader")
+        }
+    }
+
+    // MARK: Address
+
+    private var typedAddress: String {
+        ReaderClient.normalize(address)
+    }
+
+    private var addressSection: some View {
+        Section {
+            TextField("x4pro.local or 192.168.1.20", text: $address)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+                .submitLabel(.go)
+                .onSubmit {
+                    model.useAddress(address)
+                }
+            Button("Connect to this address") {
+                model.useAddress(address)
+            }
+            .disabled(typedAddress.isEmpty)
+        } header: {
+            Text("Or type the address")
+        } footer: {
+            Text("The reader shows its address on its start screen, and under Menu, then Show address.")
+        }
+    }
+}
+
+private struct StepRow: View {
+    let number: Int
+    let title: String
+    let detail: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text("\(number)")
+                .font(.footnote.weight(.bold))
+                .frame(width: 26, height: 26)
+                .background(Brand.accent.opacity(0.18), in: Circle())
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct TipRow: View {
+    let symbol: String
+    let title: String
+    let detail: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Brand.accent)
+                .frame(width: 26, height: 26)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+// MARK: - Names and words
+
+/// Fixes for names and words dictation keeps getting wrong.
+struct WordsView: View {
+    @ObservedObject var model: NoteModel
+    @State private var heard = ""
+    @State private var meant = ""
+
+    private var canAdd: Bool {
+        !heard.trimmingCharacters(in: .whitespaces).isEmpty
+            && !meant.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Dictation writes, like Nonny", text: $heard)
+                    .autocorrectionDisabled()
+                TextField("You mean, like Nani", text: $meant)
+                    .autocorrectionDisabled()
+                Button("Add this fix") {
+                    model.addCorrection(heard: heard, meant: meant)
+                    heard = ""
+                    meant = ""
+                }
+                .disabled(!canAdd)
+            } header: {
+                Text("Fix a name or word")
+            } footer: {
+                Text("Whenever dictation writes the first one, bolovaat puts the second one in your note. Capital letters in the first one don't matter. This changes dictated words only, never what you type.")
+            }
+
+            if !model.corrections.isEmpty {
+                Section {
+                    ForEach(model.corrections) { item in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.meant)
+                            Text("instead of \(item.heard)")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .onDelete { offsets in
+                        model.corrections.remove(atOffsets: offsets)
+                    }
+                } header: {
+                    Text("Your fixes")
+                } footer: {
+                    Text("Swipe a fix to the left to delete it.")
+                }
+            }
+        }
+        .navigationTitle("Names and words")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

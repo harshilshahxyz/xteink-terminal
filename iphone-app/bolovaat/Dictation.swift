@@ -1,4 +1,5 @@
 import AVFoundation
+import os
 import Speech
 
 /// Speech-to-text that runs on the iPhone, using Apple's SpeechAnalyzer
@@ -48,6 +49,12 @@ final class Dictation {
     var onFinal: (String) -> Void = { _ in }
     var onState: (State) -> Void = { _ in }
     var onProblem: (String) -> Void = { _ in }
+    /// How far the first-run download of the speech model has got, 0 to 1.
+    /// nil when no download is running.
+    var onDownload: (Double?) -> Void = { _ in }
+    /// How loud the microphone is, a few values (0 to 1) for each chunk of
+    /// audio, in time order. This is what the waveform draws.
+    var onLevels: ([Float]) -> Void = { _ in }
 
     private(set) var state: State = .idle {
         didSet { onState(state) }
@@ -59,6 +66,11 @@ final class Dictation {
     private var inputBuilder: AsyncStream<AnalyzerInput>.Continuation?
     private var resultsTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
+    /// Set from the audio thread once the microphone delivers anything other
+    /// than pure silence.
+    private var heard = OSAllocatedUnfairLock(initialState: false)
+    private var silenceCheck: Task<Void, Never>?
+    private var levelBuilder: AsyncStream<[Float]>.Continuation?
     /// Goes up on every start and every cancel. A start that finds it changed
     /// while it was waiting (say, on a slow model download) gives up quietly.
     private var attempt = 0
@@ -121,6 +133,17 @@ final class Dictation {
 
             // The first run downloads the speech model for this language.
             if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
+                let progress = request.progress
+                let ticker = Task { [weak self] in
+                    while !Task.isCancelled {
+                        self?.onDownload(progress.fractionCompleted)
+                        try? await Task.sleep(nanoseconds: 300_000_000)
+                    }
+                }
+                defer {
+                    ticker.cancel()
+                    onDownload(nil)
+                }
                 try await request.downloadAndInstall()
             }
 
@@ -137,6 +160,13 @@ final class Dictation {
             self.inputBuilder = builder
             resultsTask = listen()
 
+            // Turning the audio session on can block for a moment, so it is
+            // done off the main thread, then the start is checked again.
+            try await Dictation.activateSession()
+            guard attempt == mine else {
+                await abandon()
+                return
+            }
             try startMicrophone(feeding: builder, in: format)
             try await analyzer.start(inputSequence: inputSequence)
             guard attempt == mine else {
@@ -145,6 +175,7 @@ final class Dictation {
             }
             watchForAudioChanges()
             state = .listening
+            watchForSilence()
         } catch {
             guard attempt == mine else { return }
             await abandon()
@@ -174,10 +205,7 @@ final class Dictation {
 
     private func startMicrophone(feeding builder: AsyncStream<AnalyzerInput>.Continuation,
                                  in format: AVAudioFormat) throws {
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.record, mode: .measurement, options: .duckOthers)
-        try session.setActive(true, options: .notifyOthersOnDeactivation)
-
+        // The audio session is already on (activateSession).
         // A plugged-in USB or Lightning microphone becomes the input automatically.
         let input = engine.inputNode
         let micFormat = input.outputFormat(forBus: 0)
@@ -188,9 +216,24 @@ final class Dictation {
         // Give up a little quality in the first samples to avoid timing drift.
         converter.primeMethod = .none
 
+        let heard = OSAllocatedUnfairLock(initialState: false)
+        self.heard = heard
+
+        // Loudness comes off the audio thread through a stream and is handed
+        // on from the main actor.
+        let (levelStream, levelBuilder) = AsyncStream.makeStream(of: [Float].self)
+        self.levelBuilder = levelBuilder
+        Task { [weak self] in
+            for await values in levelStream {
+                self?.onLevels(values)
+            }
+        }
+
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 4096, format: micFormat,
-                         block: Dictation.makeTap(converter: converter, format: format, builder: builder))
+                         block: Dictation.makeTap(converter: converter, format: format,
+                                                  builder: builder, heard: heard,
+                                                  levels: levelBuilder))
         tapInstalled = true
         engine.prepare()
         try engine.start()
@@ -229,6 +272,10 @@ final class Dictation {
     }
 
     private func stopMicrophone() {
+        silenceCheck?.cancel()
+        silenceCheck = nil
+        levelBuilder?.finish()
+        levelBuilder = nil
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -240,7 +287,35 @@ final class Dictation {
         if engine.isRunning {
             engine.stop()
         }
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        Dictation.deactivateSession()
+    }
+
+    // MARK: Audio session
+
+    // Turning the audio session on and off can block for a moment, which would
+    // freeze the screen if done on the main thread. Both go through one queue
+    // (audioSessionQueue, at the end of this file), so an "off" asked for first
+    // always lands before the next "on".
+
+    private nonisolated static func activateSession() async throws {
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            audioSessionQueue.async {
+                do {
+                    let session = AVAudioSession.sharedInstance()
+                    try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+                    try session.setActive(true, options: .notifyOthersOnDeactivation)
+                    done.resume()
+                } catch {
+                    done.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private nonisolated static func deactivateSession() {
+        audioSessionQueue.async {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     // MARK: Interruptions
@@ -265,6 +340,22 @@ final class Dictation {
         }
     }
 
+    /// Something else can hold the microphone and leave this app with pure
+    /// silence: a call, or a Mac that is showing this iPhone's screen (Xcode's
+    /// Device Hub does this). Say so, rather than look as if it is listening.
+    private func watchForSilence() {
+        silenceCheck?.cancel()
+        let heard = self.heard
+        silenceCheck = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled, let self, self.state == .listening else { return }
+            let heardSomething = heard.withLock { $0 }
+            if !heardSomething {
+                self.onProblem("The microphone is sending silence, so something else is holding it: a call, or a Mac that is showing this iPhone's screen. Close that, then tap the mic again.")
+            }
+        }
+    }
+
     // MARK: Audio thread
 
     /// Builds the block that the audio engine calls with each chunk of microphone
@@ -272,11 +363,65 @@ final class Dictation {
     /// and touches nothing but its own arguments.
     private nonisolated static func makeTap(converter: AVAudioConverter,
                                             format: AVAudioFormat,
-                                            builder: AsyncStream<AnalyzerInput>.Continuation) -> AVAudioNodeTapBlock {
+                                            builder: AsyncStream<AnalyzerInput>.Continuation,
+                                            heard: OSAllocatedUnfairLock<Bool>,
+                                            levels: AsyncStream<[Float]>.Continuation) -> AVAudioNodeTapBlock {
         return { buffer, _ in
+            // About twenty loudness values a second, whatever size the chunks are.
+            let seconds = Double(buffer.frameLength) / max(1, buffer.format.sampleRate)
+            let pieces = max(1, Int((seconds * 20).rounded()))
+            if let values = Dictation.loudness(of: buffer, pieces: pieces) {
+                // A working microphone always has a little noise, even in a
+                // quiet room. All zeros means something else is holding it.
+                if values.contains(where: { $0 > 0 }) {
+                    heard.withLock { $0 = true }
+                }
+                levels.yield(values)
+            } else {
+                heard.withLock { $0 = true }    // a sample format this can't inspect
+            }
             guard let converted = Dictation.convert(buffer, with: converter, to: format) else { return }
             builder.yield(AnalyzerInput(buffer: converted))
         }
+    }
+
+    /// How loud one microphone buffer is: the buffer cut into `pieces` parts,
+    /// each measured as RMS (0 to 1). nil for a sample format this can't read.
+    private nonisolated static func loudness(of buffer: AVAudioPCMBuffer, pieces: Int) -> [Float]? {
+        let frames = Int(buffer.frameLength)
+        guard frames > 0 else { return [] }
+        let size = max(1, frames / max(1, pieces))
+        var values: [Float] = []
+        var start = 0
+        if let channels = buffer.floatChannelData {
+            let samples = channels[0]
+            while start < frames {
+                let end = min(frames, start + size)
+                var sum: Float = 0
+                for index in start..<end {
+                    let sample = samples[index]
+                    sum += sample * sample
+                }
+                values.append((sum / Float(end - start)).squareRoot())
+                start = end
+            }
+            return values
+        }
+        if let channels = buffer.int16ChannelData {
+            let samples = channels[0]
+            while start < frames {
+                let end = min(frames, start + size)
+                var sum: Float = 0
+                for index in start..<end {
+                    let sample = Float(samples[index]) / 32768
+                    sum += sample * sample
+                }
+                values.append((sum / Float(end - start)).squareRoot())
+                start = end
+            }
+            return values
+        }
+        return nil
     }
 
     /// Converts one microphone buffer to the format the speech model wants.
@@ -307,3 +452,6 @@ final class Dictation {
 private final class HandedOver: @unchecked Sendable {
     var done = false
 }
+
+/// The one queue the audio session is switched on and off from.
+private let audioSessionQueue = DispatchQueue(label: "com.bolovaat.audio-session")
