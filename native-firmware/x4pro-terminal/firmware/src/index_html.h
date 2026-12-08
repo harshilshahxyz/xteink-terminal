@@ -77,6 +77,10 @@ aside{border-left:1px solid var(--line);background:var(--panel)}
 .link{background:none;border:0;padding:0;color:var(--mute);font:inherit}
 .link:hover{color:var(--ink)}
 .link:disabled{opacity:.4;cursor:default}
+.saved{margin-top:18px;border-top:1px solid var(--line);font-size:14.5px}
+.saved-row{display:flex;align-items:center;gap:14px;padding:11px 0;border-bottom:1px solid var(--line);color:var(--mute)}
+.saved-row .t{flex:1;min-width:0;text-align:left;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.saved-row.on .t{font-weight:600}
 
 /* Tasks */
 .add{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding-bottom:14px}
@@ -228,7 +232,8 @@ details[open] summary svg{transform:rotate(180deg)}
 
   <section id="v-notes" class="pane">
    <textarea id="notes" class="editor" placeholder="Write a note..."></textarea>
-   <div class="foot"><span id="notesWords">0 words</span><span class="vr"></span><span>Saved on reader</span><span class="grow"></span><button class="link" id="notesClear">Clear</button></div>
+   <div class="foot"><span id="notesWords">0 words</span><span class="vr"></span><span id="noteState">On the reader</span><span class="grow"></span><button class="link" id="noteSave">Save</button><button class="link" id="noteNew">New note</button><button class="link" id="notesClear">Clear</button></div>
+   <div id="savedNotes" class="saved hidden"></div>
   </section>
 
   <section id="v-tasks" class="pane hidden">
@@ -443,6 +448,33 @@ function wordCount(){const n=notes.value.trim()?notes.value.trim().split(/\s+/).
 notes.addEventListener('input',()=>{ls.set('x4notes',notes.value);pushNotes(notes.value);wordCount()});
 $('#notesClear').onclick=()=>{notes.value='';ls.set('x4notes','');pushNotes('');wordCount();notes.focus()};
 
+// ---------- Saved notes ----------
+// Save keeps the page in the reader's saved notes; a saved note that is open
+// keeps following the page. New note and opening another one keep the page first.
+let noteRev=null,noteSig=null;
+function paintSaved(d){
+ const list=d.notes||[],box=$('#savedNotes');
+ $('#noteState').textContent=d.current?(d.saved?'In saved notes':'Saving'):'Not in saved notes';
+ $('#noteSave').disabled=!!d.current;
+ box.classList.toggle('hidden',!list.length);
+ box.innerHTML=list.map(n=>'<div class="saved-row'+(n.id===d.current?' on':'')+'"><button class="link t" data-open="'+n.id+'">'+esc(n.title||'Empty note')+'</button><span>'+(n.id===d.current?'Open now':n.updated?new Date(n.updated*1000).toLocaleDateString(undefined,{month:'short',day:'numeric'}):'')+'</span><button class="link" data-del="'+n.id+'">Delete</button></div>').join('');
+}
+async function pullNote(){try{notes.value=await (await api('/text')).text();ls.set('x4notes',notes.value);wordCount()}catch(e){}}
+async function pullSaved(){try{paintSaved(await (await api('/notes')).json())}catch(e){}}
+async function noteCmd(path){
+ try{const d=await (await api(path,{method:'POST'})).json();noteRev=d.rev;await pullNote();paintSaved(d);refreshMirror()}
+ catch(e){status(/ 507$/.test(e.message)?'Saved notes are full':'Offline','bad')}
+}
+$('#noteSave').onclick=()=>noteCmd('/notes/save');
+$('#noteNew').onclick=()=>noteCmd('/notes/new').then(()=>notes.focus());
+$('#savedNotes').onclick=e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.open){noteCmd('/notes/open?id='+b.dataset.open);return}
+ if(b.dataset.armed){noteCmd('/notes/delete?id='+b.dataset.del);return}
+ b.dataset.armed='1';b.textContent='Confirm';
+ setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='Delete'}},3500);
+};
+
 // ---------- Tasks ----------
 let tasks=[];
 const list=$('#tasks');
@@ -534,6 +566,9 @@ function showStatus(s){
  if(lastTodosRev!==null&&s.todosRev!==lastTodosRev)pullTasks();
  if(lastRev!==null&&s.rev!==lastRev)refreshMirror();
  lastRev=s.rev;lastTodosRev=s.todosRev;
+ // The page was swapped for another note on the reader or from the phone: follow it.
+ const nt=s.note||{},nsig=[nt.id,nt.rev,nt.saved,nt.count].join();
+ if(nsig!==noteSig){if(noteRev!==null&&nt.rev!==noteRev)pullNote();noteRev=nt.rev;noteSig=nsig;pullSaved()}
  paintLight(s.light||{});
  const t=s.touch||{};
  $('#touchBox').classList.toggle('hidden',!t.present);

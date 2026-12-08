@@ -19,6 +19,7 @@ The X4 Pro is a different device from the original X4: it uses an ESP32-S3 inste
 **On the reader**
 - **Clock and battery bar:** the date, time, battery percentage and a charging bolt. The board's hardware clock keeps time while the reader is off.
 - **Notes:** whatever you type on the page, saved on the reader, so it comes back after a restart.
+- **Saved notes:** once there is something on the Notes page, a bar under the clock has **Save** and **New note**. Save keeps the note in the reader's own storage (up to 32, no SD card needed) and then reads **Saved**; New note keeps it and starts a blank one. **All notes** shows every saved note as a sheet of paper: tap one to open it and carry on. A saved note that is open keeps saving as it changes, and nothing is thrown away when you switch.
 - **Tasks:** a to-do checklist. Open tasks are listed first and finished ones are crossed out. It's also saved on the reader.
 - **Claude answers:** streamed onto the screen as they're written. They don't overwrite your notes.
 - **Live captions:** speech as it's said, with an optional translation under each line in italics, newest at the bottom like subtitles. Sent by a laptop script ([pocket-ai `tools/captions`](https://github.com/harshilshahxyz/pocket-ai/tree/main/tools/captions): speech-to-text and translation run offline on the Mac) or by a phone over Bluetooth.
@@ -32,7 +33,7 @@ The X4 Pro is a different device from the original X4: it uses an ESP32-S3 inste
 - **Touchscreen:** a tab bar along the bottom (Notes, Tasks, Timer, Menu) with up/down arrows when there's more to scroll. Tap a task to check it off (the page updates within a few seconds), and tap timer presets and buttons. See [Touch](#touch). Switching views (a tab tap, a swipe, the menu) uses a fast refresh instead of a full one, so the screen answers a touch right away; every sixth switch is a full refresh to clear ghosting.
 
 **On the page** (http://x4pro.local, or the IP address shown on the reader)
-- **Notes** tab: type and it streams to the reader.
+- **Notes** tab: type and it streams to the reader. **Save** and **New note** under the box do what the reader's own buttons do, and the saved notes are listed there to open or delete.
 - **Tasks** tab: add, check off, edit, drag to reorder, and clear completed tasks.
 - **Timer** tab: presets (5, 15, 25, 50 min) or a custom length, an optional label, and pause, +1 min and cancel.
 - **Python** tab: write Python and run it. The editor indents like a code editor: Enter keeps the indentation (one level in after a colon, one out after `return`), Tab and Shift+Tab move whole selected lines, Backspace removes a level, and guides show each level. It runs in your browser (Pyodide, downloaded on the first run, so it needs internet), and the code and output appear on the reader.
@@ -185,7 +186,12 @@ native-firmware/x4pro-terminal/test/host/run.sh
 | GET | `/status` | | JSON with the battery, time, mode, style, IP, signal, screen controller, touch and Bluetooth settings, and what this build can show (`accents`, `captions`). `rev` and `todosRev` go up when something changes on the reader, so the page knows to refresh. |
 | POST | `/text` | plain text | Sets Notes, saved on the reader, and shows them |
 | POST | `/text?save=0` | plain text | Shows the text once without saving it (used for Claude answers). Add `&mono=1` for monospace (used for Python), or `&captions=1` for live captions: each line is a line of speech, a line starting `> ` is its translation, a blank line separates them. |
-| GET | `/text` | | The saved notes |
+| GET | `/text` | | The note on the page |
+| GET | `/notes` | | The saved notes, newest first: `{"current":3,"saved":true,"rev":5,"max":32,"notes":[{"id":3,"title":"...","updated":1765000000,"chars":120}]}`. `current` is the saved note on the page (0 if the page isn't saved yet); `rev` changes whenever the page is swapped for another note. |
+| POST | `/notes/save` | | Keeps the page in the saved notes. A saved note that is open keeps following the page after that. |
+| POST | `/notes/new` | | Keeps the page, then starts a blank one |
+| POST | `/notes/open?id=3` | | Keeps the page, then puts saved note 3 on it |
+| POST | `/notes/delete?id=3` | | Deletes saved note 3. These four answer with the same JSON as `GET /notes`; `507` means the saved notes are full (32). |
 | POST | `/todos` | `[{"t":"Buy milk","d":false}]` | Replaces the task list (up to 40 tasks), saves it and shows it. Add `?show=0` to save without switching the view. |
 | GET | `/todos` | | The saved task list |
 | POST | `/view` | `{"view":"notes"\|"todo"\|"timer"\|"info"\|"touch"}` | Switches what the reader shows (`touch` opens the touch test) |

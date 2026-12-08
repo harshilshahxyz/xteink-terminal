@@ -385,5 +385,97 @@ int main() {
         post(handleRefresh, ""); updateDisplay(); assert(display.fullRefreshes == full0 + 1);
     }
 
+    // ---- Saved notes: Save, "+", the tiles, and reopening a note to carry on ----
+    {
+        post(handleStyle, R"({"font":"sans","size":"m","center":false,"nav":true})");
+        post(handleTextPost, "Groceries\nFresh coriander, two lemons, rice");
+        assert(mode == NOTES && currentNote == 0 && libraryCount == 0);
+        dump("27-notes-save-button");                    // Save is offered; nothing saved yet
+        tapHit(HIT_NOTE_SAVE, 0);
+        assert(libraryCount == 1 && currentNote != 0 && !noteFileStale);
+        const uint16_t groceries = currentNote;
+        assert(LittleFSStub::files().count(notePath(groceries).s) == 1);
+        dump("27b-notes-saved");
+
+        // A saved note that is open follows the page after the usual pause.
+        post(handleTextPost, "Groceries\nFresh coriander, two lemons, rice, yogurt");
+        assert(noteFileStale);
+        fakeMs += 4000; loop();
+        assert(!noteFileStale && LittleFSStub::files()[notePath(groceries).s].find("yogurt") != std::string::npos);
+
+        // "+" keeps the page and starts a blank one.
+        const uint32_t rev0 = noteRev;
+        tapHit(HIT_NOTE_NEW, 0);
+        assert(mode == NOTES && notes.length() == 0 && currentNote == 0 && noteRev == rev0 + 1 && libraryCount == 1);
+        dump("28-new-note");
+
+        // An unsaved page is kept, not thrown away, when another note is opened.
+        post(handleTextPost, "Call Nani at half past seven");
+        dump("28b-note-not-saved-yet");
+        tapHit(HIT_NOTE_LIST, 0);                         // "All notes"
+        assert(mode == NOTELIST && libraryCount == 2 && currentNote == library[0].id);  // the page joined them
+        dump("29-saved-notes");
+        tapHit(HIT_NOTE_OPEN, groceries);
+        assert(mode == NOTES && currentNote == groceries && notes.startsWith("Groceries") && libraryCount == 2);
+        assert(library[0].title.startsWith("Call Nani"));  // the page that was kept is the newest
+        const uint16_t nani = library[0].id;
+
+        // The same over HTTP, as the app and the control page use it.
+        post(handleNotesGet, nullptr);
+        assert(server.lastCode == 200 && server.lastBody.indexOf("\"current\":" + String((int)groceries)) > 0);
+        assert(server.lastBody.indexOf("\"title\":\"Call Nani at half past seven\"") > 0);
+        post(handleNotesOpen, nullptr, "id", String((int)nani).c_str());
+        assert(server.lastCode == 200 && currentNote == nani && notes.startsWith("Call Nani"));
+        post(handleNotesOpen, nullptr, "id", "999"); assert(server.lastCode == 404);
+        post(handleNotesNew, nullptr);
+        assert(server.lastCode == 200 && notes.length() == 0 && currentNote == 0);
+        post(handleStatus, nullptr);
+        assert(server.lastBody.indexOf("\"note\":{\"id\":0,") > 0 && server.lastBody.indexOf("\"count\":2") > 0);
+
+        // Emptying the page lets go of the saved note; its copy keeps the text.
+        post(handleNotesOpen, nullptr, "id", String((int)nani).c_str());
+        post(handleTextPost, "");
+        assert(currentNote == 0 && libraryCount == 2 && LittleFSStub::files()[notePath(nani).s] == "Call Nani at half past seven");
+
+        // The saved notes and the open one survive a restart.
+        post(handleNotesOpen, nullptr, "id", String((int)groceries).c_str());
+        fakeMs += 4000; loop();
+        libraryCount = 0; currentNote = 0; notes = ""; loadState();
+        assert(libraryCount == 2 && currentNote == groceries && notes.startsWith("Groceries"));
+
+        // Delete: the open note leaves a blank page behind.
+        post(handleNotesDelete, nullptr, "id", String((int)groceries).c_str());
+        assert(server.lastCode == 200 && libraryCount == 1 && currentNote == 0 && notes.length() == 0);
+        assert(LittleFSStub::files().count(notePath(groceries).s) == 0);
+
+        // More notes than one screen of tiles: the list pages with the arrows.
+        for (int i = 1; i <= 9; i++) {
+            const std::string body = "Note number " + std::to_string(i) + "\nwith a second line that is long enough to wrap inside its tile";
+            post(handleTextPost, body.c_str());
+            post(handleNotesNew, nullptr);
+        }
+        assert(libraryCount == 10);
+        post(handleTextPost, "Still writing this one");
+        tapHit(HIT_NAV, 0); assert(mode == NOTELIST && listFirst == 0 && libraryCount == 11);  // Notes again: a shortcut for All notes
+        dump("29b-saved-notes-many");
+        tapHit(HIT_SCROLL, 1); assert(listFirst == TILES_PER_PAGE);
+        dump("29c-saved-notes-page-2");
+        tapHit(HIT_NAV, 0); assert(mode == NOTES);        // Notes from the tiles: back to the page
+
+        // With the touch buttons switched off, the Notes page has no bar and no hits.
+        post(handleStyle, R"({"nav":false})");
+        render(); assert(!noteBarVisible() && hitCount == 0);
+        post(handleStyle, R"({"nav":true})");
+        render(); assert(noteBarVisible());
+
+        // Without file storage the reader still works as one note.
+        LittleFSStub::mounts() = false; loadLibrary();
+        assert(!libraryReady && libraryCount == 0);
+        post(handleTextPost, "No storage, still fine"); assert(notes.startsWith("No storage"));
+        post(handleNotesSave, nullptr); assert(server.lastCode == 507);
+        render();
+        LittleFSStub::mounts() = true; loadLibrary(); assert(libraryReady && libraryCount == 11);
+    }
+
     fprintf(stderr, "ALL CHECKS PASSED (refreshes=%d, full=%d)\n", display.refreshes, display.fullRefreshes);
 }
