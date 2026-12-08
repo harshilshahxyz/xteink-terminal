@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>X4 Pro Terminal: notes on your e-ink reader</title>
 <meta name="description" content="Free firmware that turns an Xteink X4 Pro into a notepad you write to from your phone or computer. Notes, tasks, a timer and a frontlight control. Install it from your browser.">
-<meta name="theme-color" content="#FBF8F3">
+<meta name="theme-color" content="#E6E6E1">
 <meta property="og:title" content="X4 Pro Terminal">
 <meta property="og:description" content="Free firmware that turns an Xteink X4 Pro into a notepad you write to from your phone or computer. Install it from your browser.">
 <meta property="og:image" content="https://harshilshahxyz.github.io/xteink-terminal/social-preview.png">
@@ -14,187 +14,198 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Afacad+Flux:wght@400..800&amp;family=Instrument+Sans:wght@400..700&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Arimo:wght@400;700&amp;display=swap" rel="stylesheet">
 <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
 <style>
-/* The same paper, ink and orange as bolovaat.com, the app this firmware pairs with. */
+/* This page is drawn the way the reader draws its own screen: black on e-ink
+   grey, no colour, the reader's tab bar for navigation, and its saved-note
+   "sheets" for cards. (bolovaat.com, the phone app's site, is the warm one.) */
 :root{
---paper:#FBF8F3;--paper-hi:#FFFDFA;--panel:#ECEBE6;--tile:#FDECDC;--strip:#F4F0E9;
---ink:#161514;--graphite:#55514C;--rule:#E6E1D9;--rule-strong:#D3CDC3;--on-dark:#D9D4CB;
---orange:#F0801E;--orange-deep:#C9600F;--warn:#FFF4DC;--warn-line:#EBD49A;
---display:"Afacad Flux",system-ui,sans-serif;--body:"Instrument Sans",system-ui,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,monospace;
+--paper:#E6E6E1;--sheet:#F3F3EF;--ink:#000;--soft:#3B3B38;--line:#000;
+--sans:Arimo,"Liberation Sans",Arial,Helvetica,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+--dots:radial-gradient(circle,var(--ink) 1px,transparent 1.25px) 0 0/5px 5px;
 }
 *{box-sizing:border-box}
-html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--body);font-size:16px;line-height:26px;-webkit-font-smoothing:antialiased}
+html{scroll-behavior:smooth;scroll-padding-top:84px;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:17px;line-height:27px;-webkit-font-smoothing:antialiased}
 h1,h2,h3,p,ol,ul{margin:0;padding:0}
 ol,ul{list-style:none}
-a{color:inherit;text-underline-offset:3px}
-:focus-visible{outline:3px solid var(--orange);outline-offset:3px}
-code{font:14px/1.4 var(--mono);background:var(--paper-hi);border:1px solid var(--rule-strong);border-radius:6px;padding:1px 6px;white-space:nowrap}
-.wrap{max-width:1080px;margin:0 auto;padding:0 32px}
+a{color:inherit;text-decoration-thickness:1.5px;text-underline-offset:3px}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+code{font:15px/1.4 var(--mono);background:var(--sheet);border:1.5px solid var(--ink);border-radius:6px;padding:1px 6px;white-space:nowrap}
+.wrap{max-width:1060px;margin:0 auto;padding:0 32px}
 .icon{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.quiet{color:var(--graphite)}
+.soft{color:var(--soft)}
 
-h1{font-family:var(--display);font-weight:700;font-size:clamp(40px,5.6vw,60px);line-height:1.06;letter-spacing:-1.1px;text-wrap:balance}
-h2{font-family:var(--display);font-weight:700;font-size:clamp(30px,4vw,42px);line-height:1.12;letter-spacing:-.7px;text-wrap:balance}
-h3{font-family:var(--display);font-weight:700;font-size:21px;line-height:27px;letter-spacing:-.2px}
-.lede{font-size:18px;line-height:28px;text-wrap:pretty}
-.label{font-weight:600;font-size:13px;line-height:18px;letter-spacing:.1px;color:var(--graphite)}
+h1{font-weight:700;font-size:clamp(40px,5.8vw,64px);line-height:1.02;letter-spacing:-1.6px;text-wrap:balance}
+h2{font-weight:700;font-size:clamp(30px,4vw,42px);line-height:1.1;letter-spacing:-.9px;text-wrap:balance}
+h3{font-weight:700;font-size:20px;line-height:26px;letter-spacing:-.2px}
+.lede{font-size:19px;line-height:29px;text-wrap:pretty}
 
-/* nav */
-.nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 24px;padding-top:22px;padding-bottom:22px}
-.brand{display:inline-flex;align-items:center;gap:10px;min-height:44px;text-decoration:none;font-family:var(--display);font-weight:600;font-size:23px;letter-spacing:-.2px}
-.brand img{width:30px;height:30px;border-radius:8px}
-.nav-links{display:flex;flex-wrap:wrap;align-items:center;gap:6px 28px;font-weight:600;font-size:14px}
-.nav-links a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none}
-.nav-links a:hover{text-decoration:underline;text-underline-offset:4px}
+/* The reader's status line: name on the left, a fact on the right, a rule under it. */
+.status{display:flex;justify-content:space-between;align-items:center;gap:16px;padding-top:14px;padding-bottom:9px;font-size:15px;line-height:20px}
+.status a{display:inline-flex;align-items:center;gap:9px;text-decoration:none;font-weight:700}
+.status img{width:22px;height:22px;border-radius:5px}
+.statusrule{border:0;border-top:2px solid var(--ink);margin:0 auto;max-width:996px}
+
+/* The reader's tab bar: four tabs, short rules between them, a black pill on the one you are in. */
+.tabs{position:sticky;top:0;z-index:5;background:var(--paper);border-bottom:2px solid var(--ink)}
+.tabs ul{display:grid;grid-template-columns:repeat(4,1fr);max-width:1060px;margin:0 auto;padding:7px 26px}
+.tabs li{position:relative;padding:0 6px}
+.tabs li+li::before{content:"";position:absolute;left:-1px;top:11px;bottom:11px;border-left:2px solid var(--ink)}
+.tabs a{display:flex;align-items:center;justify-content:center;min-height:46px;border-radius:12px;text-decoration:none;font-size:18px;white-space:nowrap}
+.tabs a:hover{background:var(--sheet)}
+.tabs a.on{background:var(--ink);color:var(--sheet)}
 
 /* hero */
-.hero{display:grid;grid-template-columns:6fr 5fr;gap:48px;align-items:center;padding-top:28px;padding-bottom:64px}
+.hero{display:grid;grid-template-columns:6fr 5fr;gap:56px;align-items:center;padding-top:56px;padding-bottom:68px}
 .hero-copy{display:flex;flex-direction:column;align-items:flex-start;gap:22px}
-.chip{display:inline-flex;align-items:center;gap:8px;padding:6px 14px 6px 12px;border-radius:999px;border:1px solid var(--rule-strong);background:var(--paper-hi);font-weight:600;font-size:13px;line-height:18px;color:var(--graphite)}
-.chip .icon{color:var(--orange)}
-.install{display:flex;flex-direction:column;align-items:flex-start;gap:12px;width:100%;padding:22px;border-radius:20px;background:var(--paper-hi);border:1px solid var(--rule)}
-.btn{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:52px;padding:0 28px;border:0;border-radius:999px;background:var(--ink);color:var(--paper);font-family:var(--body);font-weight:600;font-size:16px;cursor:pointer;transition:opacity .12s ease-out,transform .12s ease-out}
-.btn:hover{opacity:.86}
+.install{display:flex;flex-direction:column;align-items:flex-start;gap:12px;width:100%;padding:20px;border:2px solid var(--ink);border-radius:16px;background:var(--sheet)}
+.btn{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:54px;padding:0 28px;border:0;border-radius:14px;background:var(--ink);color:var(--sheet);font-family:var(--sans);font-weight:700;font-size:18px;cursor:pointer;transition:transform .1s ease-out}
+.btn:hover{text-decoration:underline;text-underline-offset:4px}
 .btn:active{transform:scale(.97)}
-.install .meta{font-size:14px;line-height:20px;color:var(--graphite)}
-.msg{display:block;font-size:15px;line-height:22px}
+.install .meta{font-size:15px;line-height:21px;color:var(--soft)}
+.msg{display:block;font-size:16px;line-height:23px}
 /* Until the installer script loads, show only the button. */
 esp-web-install-button:not(:defined) [slot=unsupported],esp-web-install-button:not(:defined) [slot=not-allowed]{display:none}
 
-/* The reader, with its real screens playing. */
-/* hero.gif already draws the reader's own frame, so it is cropped to that frame. */
-.reader{justify-self:center;width:100%;max-width:480px;aspect-ratio:652/412;overflow:hidden;border-radius:20px;background:var(--ink);box-shadow:0 14px 0 var(--rule-strong);transform:rotate(1.5deg)}
+/* The reader, with its real screens playing. hero.gif already draws the
+   reader's frame, so it is cropped to that frame. Its shadow is dots, the
+   way e-ink makes grey. */
+.reader-wrap{position:relative;justify-self:center;width:100%;max-width:470px}
+.reader-wrap::before{content:"";position:absolute;inset:14px -14px -14px 14px;border-radius:20px;background:var(--dots)}
+.reader{position:relative;aspect-ratio:652/412;overflow:hidden;border-radius:20px;background:var(--ink)}
 .reader img{display:block;width:105.52%;max-width:none;height:auto;margin:-2.76% 0 0 -2.76%}
 
-/* sections */
-.band{padding:64px 0;border-top:1px solid var(--rule)}
-.stack{display:flex;flex-direction:column;gap:36px}
-.head{display:flex;flex-direction:column;gap:8px;max-width:62ch}
-.mark{position:relative;white-space:nowrap}
-.mark svg{position:absolute;left:-2%;bottom:-.2em;width:104%;height:.3em;overflow:visible;fill:none;stroke:var(--orange);stroke-width:3;stroke-linecap:round}
-.mark path{vector-effect:non-scaling-stroke}
+/* sections: a band of dots between them */
+.band{padding:64px 0}
+.dots{height:10px;background:var(--dots)}
+.stack{display:flex;flex-direction:column;gap:34px}
+.head{display:flex;flex-direction:column;gap:10px;max-width:60ch}
 
-.warn{display:flex;align-items:flex-start;gap:14px;padding:18px 22px;border-radius:16px;background:var(--warn);border:1px solid var(--warn-line)}
-.warn .icon{margin-top:3px;color:var(--orange-deep)}
+/* What it does: each one is a sheet with a folded corner, like a saved note on the reader. */
+.features{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.sheet{position:relative;display:flex;flex-direction:column;gap:8px;padding:22px 22px 24px;border:2px solid var(--ink);border-radius:14px;background:var(--sheet)}
+.sheet::after{content:"";position:absolute;top:-2px;right:-2px;width:30px;height:30px;border-left:2px solid var(--ink);border-bottom:2px solid var(--ink);
+ background:linear-gradient(to top right,var(--sheet) calc(50% - 1.4px),var(--ink) calc(50% - 1.4px),var(--ink) calc(50% + 1.4px),var(--paper) calc(50% + 1.4px))}
+.sheet .icon{width:30px;height:30px;margin-bottom:6px}
+.sheet p{color:var(--soft);font-size:16px;line-height:25px}
 
-/* what it does */
-.features{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px 40px}
-.feature{display:flex;flex-direction:column;gap:10px}
-.tile{display:grid;place-items:center;width:52px;height:52px;border-radius:14px;background:var(--tile);color:var(--orange-deep)}
-.tile .icon{width:26px;height:26px}
-.feature p{color:var(--graphite);font-size:15px;line-height:24px}
+.warn{display:flex;align-items:flex-start;gap:16px;padding:18px 22px 18px 0;border:2px solid var(--ink);border-radius:14px;background:var(--sheet);overflow:hidden}
+.warn::before{content:"";flex:none;align-self:stretch;width:18px;margin:-18px 0;background:repeating-linear-gradient(135deg,var(--ink) 0 3px,transparent 3px 9px)}
 
 /* install steps: a real sequence, so they are numbered */
+.cols{display:grid;grid-template-columns:7fr 5fr;gap:44px;align-items:start}
 .steps{display:flex;flex-direction:column;counter-reset:step}
-.steps li{counter-increment:step;position:relative;padding:18px 0 18px 58px;border-top:1px solid var(--rule)}
+.steps li{counter-increment:step;position:relative;padding:18px 0 18px 60px;border-top:2px solid var(--ink)}
 .steps li:first-child{border-top:none;padding-top:0}
 .steps li:last-child{padding-bottom:0}
-.steps li::before{content:counter(step);position:absolute;left:0;top:16px;display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--ink);color:var(--paper);font-family:var(--display);font-weight:700;font-size:18px}
-.steps li:first-child::before{top:-2px}
-.steps b{font-weight:600}
-.steps span{color:var(--graphite)}
-.cols{display:grid;grid-template-columns:7fr 5fr;gap:48px;align-items:start}
+.steps li::before{content:counter(step);position:absolute;left:0;top:15px;display:grid;place-items:center;width:38px;height:38px;border-radius:11px;background:var(--ink);color:var(--sheet);font-weight:700;font-size:19px}
+.steps li:first-child::before{top:-3px}
+.steps span{color:var(--soft)}
 
-/* cards */
-.card{display:flex;flex-direction:column;gap:10px;padding-top:20px;border-top:2px solid var(--ink)}
-.card p{color:var(--graphite)}
-.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px}
-.pill{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 22px;border-radius:999px;border:1px solid var(--ink);font-weight:600;font-size:14px;text-decoration:none}
-.pill:hover{background:var(--strip)}
-.pill.solid{background:var(--ink);color:var(--paper)}
-.pill.solid:hover{background:var(--ink);opacity:.86}
+.box{display:flex;flex-direction:column;gap:10px;padding:22px;border:2px solid var(--ink);border-radius:14px;background:var(--sheet)}
+.box p{color:var(--soft)}
+.boxes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.pill{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:0 20px;border:2px solid var(--ink);border-radius:12px;font-weight:700;font-size:16px;text-decoration:none}
+.pill:hover{text-decoration:underline;text-underline-offset:4px}
+.pill.solid{background:var(--ink);color:var(--sheet)}
 .row{display:flex;flex-wrap:wrap;gap:12px;margin-top:6px}
 
 .fixes{display:flex;flex-direction:column}
-.fixes li{padding:16px 0;border-top:1px solid var(--rule)}
+.fixes li{padding:16px 0;border-top:2px solid var(--ink)}
 .fixes li:first-child{border-top:none;padding-top:0}
-.fixes b{font-weight:600}
-.fixes span{color:var(--graphite)}
+.fixes span{color:var(--soft)}
 
-/* The fade into the dark footer is drawn the way e-ink draws grey: with dots. */
+/* Into the footer the way e-ink goes from grey to black: lighter dots, a checkerboard, then dots of paper on black. */
 .dither i{display:block;height:12px}
 .dither i:nth-child(1){background:radial-gradient(circle,var(--ink) 1px,transparent 1.2px) 0 0/4px 4px}
 .dither i:nth-child(2){background:repeating-conic-gradient(var(--ink) 0 25%,transparent 0 50%) 0 0/4px 4px}
 .dither i:nth-child(3){background:radial-gradient(circle,var(--paper) 1px,transparent 1.2px) 0 0/4px 4px var(--ink)}
-footer{background:var(--ink);color:var(--on-dark);padding:36px 0 40px;font-size:14px;line-height:22px}
+footer{background:var(--ink);color:var(--paper);padding:34px 0 40px;font-size:15px;line-height:23px}
 footer .wrap{display:flex;flex-direction:column;gap:8px}
 
 @media (max-width:900px){
 .hero,.cols{grid-template-columns:1fr}
-.hero{gap:40px}
+.hero{gap:44px;padding-top:40px}
 .features{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media (max-width:600px){
 .wrap{padding-left:20px;padding-right:20px}
+.statusrule{margin:0 20px}
 .band{padding:48px 0}
-.features,.cards{grid-template-columns:1fr}
-.reader{transform:none}
-.nav-links{gap:0 20px}
+.features,.boxes{grid-template-columns:1fr}
+.tabs ul{padding:6px 10px}
+.tabs li{padding:0 3px}
+.tabs a{font-size:14px;min-height:44px;border-radius:10px;letter-spacing:-.1px}
+.reader-wrap::before{inset:10px -8px -10px 8px}
+html{scroll-padding-top:72px}
 }
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
 <body>
 
-<header class="wrap nav">
- <a class="brand" href="#top"><img src="logo.svg" alt="" width="30" height="30">X4 Pro Terminal</a>
- <nav class="nav-links" aria-label="Primary">
-  <a href="#what-it-does">What it does</a>
-  <a href="#install">Install</a>
-  <a href="#phone">iPhone app</a>
-  <a href="https://github.com/harshilshahxyz/xteink-terminal">GitHub</a>
- </nav>
+<header>
+ <div class="wrap status">
+  <a href="#top"><img src="logo.svg" alt="" width="22" height="22">X4 Pro Terminal</a>
+  <span id="ver">Free and open source</span>
+ </div>
+ <hr class="statusrule">
 </header>
+<nav class="tabs" aria-label="Sections">
+ <ul>
+  <li><a href="#what-it-does">What it does</a></li>
+  <li><a href="#install">Install</a></li>
+  <li><a href="#phone">iPhone app</a></li>
+  <li><a href="#help">Help</a></li>
+ </ul>
+</nav>
 
 <main id="top">
 <section class="wrap hero">
  <div class="hero-copy">
-  <span class="chip"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2.5"></rect><path d="M9 8h6M9 12h6M9 16h3"></path></svg>Free firmware for the Xteink X4 Pro</span>
   <h1>Put your notes on e-ink.</h1>
-  <p class="lede quiet">X4 Pro Terminal turns an Xteink X4 Pro into a notepad you write to from your phone or computer. Type in a browser, or talk with the bolovaat iPhone app, and the words show up on the reader.</p>
+  <p class="lede soft">X4 Pro Terminal turns an Xteink X4 Pro into a notepad you write to from your phone or computer. Type in a browser, or talk with the bolovaat iPhone app, and the words show up on the reader.</p>
   <div class="install">
    <esp-web-install-button manifest="manifest.json">
     <button slot="activate" class="btn"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"></path></svg>Install on my X4 Pro</button>
     <span slot="unsupported" class="msg"><b>This browser can't reach USB devices.</b> Open this page in Chrome or Edge on a computer.</span>
     <span slot="not-allowed" class="msg">Open this page over https to install.</span>
    </esp-web-install-button>
-   <span class="meta" id="ver">Free and open source. Takes about a minute.</span>
+   <span class="meta">Free firmware for the Xteink X4 Pro. Takes about a minute.</span>
   </div>
  </div>
- <div class="reader">
+ <div class="reader-wrap"><div class="reader">
   <img src="hero.gif" width="688" height="448" alt="The reader's screen cycling through a note being typed, a sign, tasks, a timer and Python output">
- </div>
+ </div></div>
 </section>
 
+<div class="dots" aria-hidden="true"></div>
 <section class="band" id="what-it-does">
  <div class="wrap stack">
   <div class="head">
-   <span class="label">What it does</span>
-   <h2>A small screen for the things you <span class="mark">keep in view.<svg viewBox="0 0 200 14" preserveAspectRatio="none" aria-hidden="true"><path d="M3 8.5C44 4 96 3 152 4.6c17 .5 32 1.3 45 2.6"></path><path d="M40 12c40-2.8 82-3.4 122-2.2"></path></svg></span></h2>
-   <p class="lede quiet">Four tabs on the touchscreen: Notes, Tasks, Timer and Menu. Everything else happens from a page the reader serves on your Wi-Fi.</p>
+   <h2>A small screen for the things you keep in view.</h2>
+   <p class="lede soft">Four tabs on the touchscreen: Notes, Tasks, Timer and Menu. Everything else happens from a page the reader serves on your Wi-Fi.</p>
   </div>
   <ul class="features">
-   <li class="feature"><span class="tile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"></rect><path d="M9 8h6M9 12h6M9 16h3"></path></svg></span><h3>Notes</h3><p>Write in any browser on the same Wi-Fi and the note appears on the reader as you type. Tap Save to keep it, New note for another, and All notes to see every saved note and reopen one.</p></li>
-   <li class="feature"><span class="tile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"></rect><path d="M8 12l3 3 5-6"></path></svg></span><h3>Tasks</h3><p>A to-do list you add to from the page and tick off with a tap on the reader.</p></li>
-   <li class="feature"><span class="tile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"></circle><path d="M12 9v4l2.5 2M9 2h6"></path></svg></span><h3>Timer</h3><p>Start 5, 15, 25 or 50 minutes with one tap, or set your own. The time left shows in the tab bar while you do something else.</p></li>
-   <li class="feature"><span class="tile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"></path></svg></span><h3>Frontlight</h3><p>Brightness and warmth sliders on the reader itself, for reading the note at night.</p></li>
-   <li class="feature"><span class="tile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v10H9l-5 4z"></path><path d="M8 10h8M8 13h5"></path></svg></span><h3>Answers and Python</h3><p>Ask a question with your own Claude or OpenRouter key, or run Python in the browser, and read the result on the reader.</p></li>
-   <li class="feature"><span class="tile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"></path><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg></span><h3>Your voice</h3><p>With the bolovaat iPhone app you tap the mic and talk, and the note is written for you.</p></li>
+   <li class="sheet"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"></rect><path d="M9 8h6M9 12h6M9 16h3"></path></svg><h3>Notes</h3><p>Write in any browser on the same Wi-Fi and the note appears on the reader as you type. Tap Save to keep it, New note for another, and All notes to see every saved note and reopen one.</p></li>
+   <li class="sheet"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"></rect><path d="M8 12l3 3 5-6"></path></svg><h3>Tasks</h3><p>A to-do list you add to from the page and tick off with a tap on the reader.</p></li>
+   <li class="sheet"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"></circle><path d="M12 9v4l2.5 2M9 2h6"></path></svg><h3>Timer</h3><p>Start 5, 15, 25 or 50 minutes with one tap, or set your own. The time left shows in the tab bar while you do something else.</p></li>
+   <li class="sheet"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"></path></svg><h3>Frontlight</h3><p>Brightness and warmth sliders on the reader itself, for reading the note at night.</p></li>
+   <li class="sheet"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v10H9l-5 4z"></path><path d="M8 10h8M8 13h5"></path></svg><h3>Answers and Python</h3><p>Ask a question with your own Claude or OpenRouter key, or run Python in the browser, and read the result on the reader.</p></li>
+   <li class="sheet"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"></path><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg><h3>Your voice</h3><p>With the bolovaat iPhone app you tap the mic and talk, and the note is written for you.</p></li>
   </ul>
  </div>
 </section>
 
+<div class="dots" aria-hidden="true"></div>
 <section class="band" id="install">
  <div class="wrap stack">
   <div class="head">
-   <span class="label">Install</span>
    <h2>About a minute, from your browser.</h2>
   </div>
   <div class="warn">
-   <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"></path><path d="M12 10v4M12 17v.5"></path></svg>
    <p><b>This replaces the reader's current firmware</b> (CrossPoint or the stock firmware). Your books on the SD card aren't touched. To be able to go back exactly as it was, <a href="https://github.com/harshilshahxyz/xteink-terminal/blob/main/native-firmware/x4pro-terminal/README.md#2-connect-the-reader-and-back-up-its-firmware">make a backup first</a>. You can also reinstall CrossPoint later with its own flash tools.</p>
   </div>
   <div class="cols">
@@ -205,7 +216,7 @@ footer .wrap{display:flex;flex-direction:column;gap:8px}
     <li><b>Connect it to Wi-Fi.</b> <span>When it restarts, the reader asks you to join the <code>X4-Terminal-Setup</code> network from your phone or computer. Pick your home Wi-Fi there.</span></li>
     <li><b>Open <code>http://x4pro.local</code></b> <span>on any device on the same Wi-Fi. If that name doesn't work on your network, use the address shown on the reader.</span></li>
    </ol>
-   <div class="card">
+   <div class="box">
     <h3>Updating</h3>
     <p>Come back to this page and click Install again. <b>Leave Erase device unticked</b> to keep your notes, tasks, settings and Wi-Fi.</p>
     <p>New in this version: more than one note. Save keeps the note you are writing, New note starts another, and All notes shows every saved note to reopen. Up to 32 are kept on the reader itself, with no SD card needed.</p>
@@ -214,20 +225,20 @@ footer .wrap{display:flex;flex-direction:column;gap:8px}
  </div>
 </section>
 
+<div class="dots" aria-hidden="true"></div>
 <section class="band" id="phone">
  <div class="wrap stack">
   <div class="head">
-   <span class="label">iPhone app</span>
    <h2>Talk instead of typing.</h2>
-   <p class="lede quiet">bolovaat is the iPhone app that goes with this firmware. Tap the mic and talk, and your note shows up on the reader. The phone turns speech into text itself, so your voice never leaves it.</p>
+   <p class="lede soft">bolovaat is the iPhone app that goes with this firmware. Tap the mic and talk, and your note shows up on the reader. The phone turns speech into text itself, so your voice never leaves it.</p>
   </div>
-  <div class="cards">
-   <div class="card">
+  <div class="boxes">
+   <div class="box">
     <h3>Where it is</h3>
     <p>An early build in testing. It is not on the App Store yet. For iPhone on iOS 26 or later.</p>
     <div class="row"><a class="pill solid" href="https://bolovaat.com/">bolovaat.com</a><a class="pill" href="https://github.com/harshilshahxyz/xteink-terminal/tree/main/iphone-app">Build it from source</a></div>
    </div>
-   <div class="card">
+   <div class="box">
     <h3>No iPhone?</h3>
     <p>Nothing here needs the app. The page at <code>http://x4pro.local</code> does everything from any phone or computer on your Wi-Fi.</p>
    </div>
@@ -235,10 +246,10 @@ footer .wrap{display:flex;flex-direction:column;gap:8px}
  </div>
 </section>
 
+<div class="dots" aria-hidden="true"></div>
 <section class="band" id="help">
  <div class="wrap stack">
   <div class="head">
-   <span class="label">Help</span>
    <h2>If the reader doesn't show up in the list</h2>
   </div>
   <ul class="fixes">
@@ -260,8 +271,14 @@ footer .wrap{display:flex;flex-direction:column;gap:8px}
 
 <script>
 fetch('manifest.json').then(r=>r.json()).then(m=>{
- if(m.version)document.getElementById('ver').textContent='Version '+m.version+'. Free and open source. Takes about a minute.';
+ if(m.version)document.getElementById('ver').textContent='Version '+m.version;
 }).catch(()=>{});
+// The black pill sits on the tab for the section you are reading, as it does on the reader.
+const tabs=[...document.querySelectorAll('.tabs a')];
+const spy=new IntersectionObserver(entries=>{
+ entries.forEach(e=>{if(e.isIntersecting)tabs.forEach(t=>t.classList.toggle('on',t.getAttribute('href')==='#'+e.target.id))});
+},{rootMargin:'-30% 0px -60% 0px'});
+tabs.forEach(t=>{const el=document.querySelector(t.getAttribute('href'));if(el)spy.observe(el)});
 </script>
 </body>
 </html>
