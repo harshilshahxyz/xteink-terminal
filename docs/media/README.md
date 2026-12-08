@@ -5,6 +5,8 @@ Images used in the main README:
 - `hero.gif`: the reader's screens (typing, sign, tasks, timer, Python), rendered from the real firmware by `make-hero.sh`
 - `demo-weather.gif`: Ask Claude with web search
 - `demo-christmas.gif`: Ask Claude using today's date
+- `screens/notes-save.png`, `notes-saved.png`, `all-notes.png`: the saved-notes screens, rendered from the real firmware by `make-stills.sh`
+- `app/bolovaat-screens.png`: the iPhone app's main screen and Settings. A drawing (`app/bolovaat-screens.html`, opened in a browser and captured at 2x), not a screenshot. Replace it with real screenshots when there are some.
 
 Keep GIFs under about 3 MB: 340px wide at 8 fps with a 64-color palette works well. The ffmpeg command is at the bottom of this file.
 

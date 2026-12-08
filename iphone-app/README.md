@@ -9,10 +9,15 @@ the speech-to-text itself (Apple's on-device `SpeechAnalyzer`, iOS 26 and
 later), so there is no computer in the loop and no cloud account. A microphone
 plugged into the phone, like a clip-on lavalier, is used automatically.
 
-**Status: early (v1).** It builds and runs, and typed notes reach the reader;
-that was checked in the iOS Simulator against a real X4 Pro. Dictation has not
-been tested on a real iPhone yet, and the simulator can't run the speech model,
-so expect fixes there.
+<p align="center">
+  <img src="../docs/media/app/bolovaat-screens.png" width="560" alt="Two iPhone screens: bolovaat listening with a live waveform, and its Settings">
+</p>
+<p align="center"><sub>Drawn from the build now in testing. The source here is one step behind it: same job, plainer screen.</sub></p>
+
+**Status: early (v1).** It builds and runs on a real iPhone (checked on iOS 27
+against a real X4 Pro): typed and dictated notes reach the reader. Dictation
+gets ordinary sentences right and unusual names wrong; a list of name fixes is
+in the build now in testing.
 
 ## What v1 does
 
@@ -38,7 +43,10 @@ Not in v1:
   [Bluetooth text link](../native-firmware/x4pro-terminal/README.md#bluetooth-protocol)
   that works without Wi-Fi. This app doesn't use it yet.
 - The reader's live captions view, setting up the reader's Wi-Fi from the
-  phone, listening with the phone locked, and more than one note.
+  phone, and listening with the phone locked.
+- **The reader's saved notes.** The reader can keep more than one note now. The
+  app writes to whichever note is on the reader's page; it doesn't list the
+  saved ones or follow a switch made on the reader yet.
 
 ## Run it on your iPhone
 
@@ -48,13 +56,16 @@ on iOS 26 or later.
 1. Open `bolovaat.xcodeproj` in Xcode.
 2. In the left sidebar click the blue **bolovaat** project icon, pick the
    **bolovaat** target, then the **Signing & Capabilities** tab. Choose your
-   **Team**. If Xcode complains about the bundle identifier, change
-   `com.bolovaat.app` to anything unique to you.
+   **Team**. If the menu only says Add Account, sign in with your Apple account
+   first. A free account works, but the app then stops opening after 7 days
+   until you run it from Xcode again. If Xcode complains about the bundle
+   identifier, change `com.bolovaat.app` to anything unique to you.
 3. Plug the iPhone in with a cable and unlock it. The first time, the phone asks
    you to trust the Mac and to turn on **Developer Mode** (Settings > Privacy &
    Security > Developer Mode), which restarts it.
-4. Pick your iPhone in the device menu at the top of the Xcode window and press
-   **Run** (the play button).
+4. Pick your iPhone in the device menu at the top of the Xcode window (it shows
+   a simulator such as "iPhone 18 Pro" until you change it) and press **Run**
+   (the play button).
 5. On the phone, allow **Local Network** and **Microphone** when asked. The
    first time you tap the mic, iOS downloads the speech model for your language,
    which can take a minute.
@@ -110,6 +121,14 @@ and `PrivacyInfo.xcprivacy` together.
 
 ## If something goes wrong
 
+- **The mic button does nothing, but typing works.** A Mac is showing or
+  controlling the phone's screen: Xcode's Device Hub or iPhone Mirroring. While
+  that is on, iOS gives apps silence instead of the microphone. Close it, wait
+  for the screen-sharing pill at the top of the phone to go away, and tap the
+  mic on the phone itself.
+- **A name comes out wrong every time.** The speech model spells what it hears
+  the common way. Fix it by hand for now; the build in testing has a list of
+  fixes that are applied as you talk.
 - **"Can't reach the reader".** Settings (the gear) says why. "No answer" usually
   means the reader is off or asleep: press its power button. Otherwise check
   both are on the same Wi-Fi, and that the app is allowed under Settings >
