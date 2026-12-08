@@ -6,6 +6,14 @@ private enum Brand {
     static let accent = Color(red: 0.729, green: 0.239, blue: 0.133)    // #BA3D22
 }
 
+/// Puts the keyboard away, whichever field has it. The Done button above the
+/// keyboard uses this, so it works on every screen and not only on the note.
+@MainActor
+private func hideKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                    to: nil, from: nil, for: nil)
+}
+
 /// A white round button face with a soft shadow, as on the main screen.
 private struct RoundIcon: View {
     let symbol: String
@@ -74,9 +82,15 @@ struct ContentView: View {
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .toolbar {
+                // This bar also shows above the keyboard on the screens pushed
+                // from here (reader address, names and words), so Done has to
+                // close whichever field is open.
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
-                    Button("Done") { editing = false }
+                    Button("Done") {
+                        editing = false
+                        hideKeyboard()
+                    }
                 }
             }
             .navigationDestination(isPresented: $showSettings) {
@@ -591,9 +605,9 @@ struct TasksView: View {
                             .foregroundStyle(.secondary)
                         TextField(isFull ? "The list is full (40 tasks)" : "Add a task", text: $draft)
                             .focused($adding)
-                            .submitLabel(.done)
+                            .submitLabel(.return)
                             .onSubmit {
-                                addDraft()
+                                submitDraft()
                             }
                             .disabled(isFull)
                     }
@@ -603,22 +617,55 @@ struct TasksView: View {
                          : "Kept on this iPhone. With a reader connected, the list shows on its Tasks screen too.")
                 }
             }
+            // Dragging the list puts the keyboard away.
+            .scrollDismissesKeyboard(.immediately)
             .navigationTitle("Tasks")
             .toolbar {
+                // While a task is being typed, the corner button is Done, so
+                // there is always a way to put the keyboard away and get the
+                // tab bar back.
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Clear finished") {
-                        model.clearFinishedTasks()
+                    if adding {
+                        Button("Done") {
+                            finishAdding()
+                        }
+                        .fontWeight(.semibold)
+                    } else {
+                        Button("Clear finished") {
+                            model.clearFinishedTasks()
+                        }
+                        .disabled(!model.tasks.contains(where: { $0.d }))
                     }
-                    .disabled(!model.tasks.contains(where: { $0.d }))
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        finishAdding()
+                    }
                 }
             }
         }
     }
 
-    private func addDraft() {
-        model.addTask(draft)
+    /// Return adds the task and keeps the keyboard up for the next one.
+    /// Return on an empty line puts the keyboard away.
+    private func submitDraft() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         draft = ""
-        adding = true   // stay in the field for the next one
+        guard !text.isEmpty else {
+            adding = false
+            return
+        }
+        model.addTask(text)
+        adding = !isFull
+    }
+
+    /// Done keeps whatever was typed as a task, then puts the keyboard away.
+    private func finishAdding() {
+        model.addTask(draft)    // an empty line adds nothing
+        draft = ""
+        adding = false
+        hideKeyboard()
     }
 }
 
@@ -870,6 +917,7 @@ struct ReaderSetupView: View {
             }
             addressSection
         }
+        .scrollDismissesKeyboard(.immediately)
         .navigationTitle("E-ink reader")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
@@ -1097,6 +1145,7 @@ struct ReaderSetupView: View {
                     model.useAddress(address)
                 }
             Button("Connect to this address") {
+                hideKeyboard()
                 model.useAddress(address)
             }
             .disabled(typedAddress.isEmpty)
@@ -1208,6 +1257,7 @@ struct WordsView: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Names and words")
         .navigationBarTitleDisplayMode(.inline)
     }
