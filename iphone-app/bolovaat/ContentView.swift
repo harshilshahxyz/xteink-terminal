@@ -1,9 +1,103 @@
 import SwiftUI
 import UIKit
 
-/// The app's one colour: the terracotta of the mic button.
+/// The app's colours, taken from the drawing on bolovaat.com: a pale blush
+/// page, charcoal ink, and beads in clay, sage and ivory. Each one has a
+/// second value for Dark Mode.
 private enum Brand {
-    static let accent = Color(red: 0.729, green: 0.239, blue: 0.133)    // #BA3D22
+    /// The screen behind everything.
+    static let paper = pair(light: 0xF1E4DC, dark: 0x171311)
+    /// The note, the chips and the round buttons.
+    static let card = pair(light: 0xFBF6F2, dark: 0x241E1B)
+    /// Small fills that sit inside a card.
+    static let well = pair(light: 0xE9DACF, dark: 0x322A26)
+    static let ink = pair(light: 0x3A322E, dark: 0xF1E4DC)
+    static let graphite = pair(light: 0x6B5D54, dark: 0xB9AA9F)
+    static let faint = pair(light: 0x8E7F74, dark: 0x85776E)
+    /// Clay, dark enough to read as text and icons.
+    static let accent = pair(light: 0x96522F, dark: 0xDFA084)
+    static let shadow = Color(hex: 0x6B4533)
+
+    private static func pair(light: UInt32, dark: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            UIColor(hex: traits.userInterfaceStyle == .dark ? dark : light)
+        })
+    }
+}
+
+private extension UIColor {
+    convenience init(hex: UInt32) {
+        self.init(red: CGFloat((hex >> 16) & 0xFF) / 255,
+                  green: CGFloat((hex >> 8) & 0xFF) / 255,
+                  blue: CGFloat(hex & 0xFF) / 255,
+                  alpha: 1)
+    }
+}
+
+private extension Color {
+    init(hex: UInt32) {
+        self.init(uiColor: UIColor(hex: hex))
+    }
+}
+
+/// A bead's three shades: where the light lands, its own colour, and its
+/// shaded side.
+private struct BeadTone {
+    let light: Color
+    let base: Color
+    let deep: Color
+
+    init(_ light: UInt32, _ base: UInt32, _ deep: UInt32) {
+        self.light = Color(hex: light)
+        self.base = Color(hex: base)
+        self.deep = Color(hex: deep)
+    }
+
+    static let clay = BeadTone(0xEDB49C, 0xCE8C6D, 0xA45F40)
+    static let sage = BeadTone(0xCDC8B0, 0xA89E81, 0x7F7756)
+    static let ivory = BeadTone(0xFBF3EB, 0xEBD9CA, 0xCDB29A)
+    static let amber = BeadTone(0xF0C99F, 0xDFAB82, 0xBF8254)
+    /// For a reader that isn't there, or isn't known yet.
+    static let stone = BeadTone(0xD9CEC5, 0xB9ABA0, 0x94857A)
+    /// The mic button: clay deep enough for a white symbol to show on it.
+    static let mic = BeadTone(0xE8AC92, 0xC47B5B, 0x9A5536)
+}
+
+/// A glossy bead, like the ones in the drawing on bolovaat.com. It is lit from
+/// the upper left, and shows a window's reflection once it is big enough.
+private struct Bead: View {
+    let tone: BeadTone
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(RadialGradient(colors: [tone.light, tone.base, tone.deep],
+                                     center: UnitPoint(x: 0.34, y: 0.28),
+                                     startRadius: size * 0.04,
+                                     endRadius: size * 0.78))
+            if size >= 40 {
+                // The window: two panes, tilted to follow the curve.
+                HStack(spacing: size * 0.02) {
+                    RoundedRectangle(cornerRadius: size * 0.025, style: .continuous)
+                        .frame(width: size * 0.085, height: size * 0.13)
+                    RoundedRectangle(cornerRadius: size * 0.025, style: .continuous)
+                        .frame(width: size * 0.085, height: size * 0.13)
+                }
+                .foregroundStyle(Color.white.opacity(0.85))
+                .rotationEffect(.degrees(-24))
+                .offset(x: -size * 0.2, y: -size * 0.26)
+                .blur(radius: size * 0.006)
+            } else {
+                Circle()
+                    .fill(Color.white.opacity(0.7))
+                    .frame(width: size * 0.22, height: size * 0.22)
+                    .offset(x: -size * 0.17, y: -size * 0.2)
+            }
+        }
+        .frame(width: size, height: size)
+        .shadow(color: Brand.shadow.opacity(0.28), radius: size * 0.1, x: 0, y: size * 0.07)
+    }
 }
 
 /// Puts the keyboard away, whichever field has it. The Done button above the
@@ -14,7 +108,7 @@ private func hideKeyboard() {
                                     to: nil, from: nil, for: nil)
 }
 
-/// A white round button face with a soft shadow, as on the main screen.
+/// A round button face with a soft shadow, as on the main screen.
 private struct RoundIcon: View {
     let symbol: String
     var size: CGFloat = 54
@@ -22,10 +116,10 @@ private struct RoundIcon: View {
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: size * 0.36, weight: .medium))
-            .foregroundStyle(.primary)
+            .foregroundStyle(Brand.ink)
             .frame(width: size, height: size)
-            .background(Color(.secondarySystemGroupedBackground), in: Circle())
-            .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 2)
+            .background(Brand.card, in: Circle())
+            .shadow(color: Brand.shadow.opacity(0.16), radius: 8, x: 0, y: 2)
     }
 }
 
@@ -79,7 +173,7 @@ struct ContentView: View {
             .padding(.horizontal, 20)
             .padding(.top, 8)
             .padding(.bottom, 8)
-            .background(Color(.systemGroupedBackground).ignoresSafeArea())
+            .background(Brand.paper.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .toolbar {
                 // This bar also shows above the keyboard on the screens pushed
@@ -122,10 +216,10 @@ struct ContentView: View {
                 } label: {
                     Label("All notes", systemImage: "chevron.left")
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Brand.ink)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                        .background(Brand.card, in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -134,7 +228,7 @@ struct ContentView: View {
                 if model.noteIsSaved {
                     Label("Saved", systemImage: "checkmark")
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Brand.graphite)
                         .padding(.horizontal, 6)
                 } else {
                     Button {
@@ -142,10 +236,10 @@ struct ContentView: View {
                     } label: {
                         Text("Save")
                             .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Brand.ink)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
-                            .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                            .background(Brand.card, in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
@@ -154,10 +248,10 @@ struct ContentView: View {
                 } label: {
                     Label("New note", systemImage: "plus")
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Brand.paper)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .background(Color.primary, in: Capsule())
+                        .background(Brand.ink, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .disabled(model.micState != .idle)
@@ -170,11 +264,15 @@ struct ContentView: View {
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("bolovaat")
-                    .font(.system(size: 34, weight: .bold))
+                HStack(spacing: 10) {
+                    Bead(tone: .clay, size: 20)
+                    Text("bolovaat")
+                        .font(.system(size: 34, weight: .bold))
+                        .foregroundStyle(Brand.ink)
+                }
                 Text("Your voice, on your reader.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Brand.graphite)
             }
             Spacer()
             Button {
@@ -199,26 +297,24 @@ struct ContentView: View {
             showReader = true
         } label: {
             HStack(spacing: 14) {
-                Circle()
-                    .fill(statusColor)
-                    .frame(width: 11, height: 11)
+                Bead(tone: statusTone, size: 13)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(statusTitle)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Brand.ink)
                     Text(statusDetail)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Brand.graphite)
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Brand.graphite)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 13)
             .frame(maxWidth: .infinity)
-            .background(statusColor.opacity(0.14),
+            .background(statusTone.base.opacity(0.2),
                         in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .contentShape(Rectangle())
         }
@@ -251,11 +347,11 @@ struct ContentView: View {
         }
     }
 
-    private var statusColor: Color {
+    private var statusTone: BeadTone {
         switch model.link {
-        case .checking: return .gray
-        case .offline: return model.hasSeenReader ? .orange : .gray
-        case .connected: return .green
+        case .checking: return .stone
+        case .offline: return model.hasSeenReader ? .amber : .stone
+        case .connected: return .sage
         }
     }
 
@@ -276,10 +372,10 @@ struct ContentView: View {
                 } label: {
                     Label("Undo", systemImage: "arrow.uturn.backward")
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Brand.ink)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .background(Color(.tertiarySystemFill), in: Capsule())
+                        .background(Brand.well, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .padding(12)
@@ -287,7 +383,7 @@ struct ContentView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(.secondarySystemGroupedBackground),
+        .background(Brand.card,
                     in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
@@ -297,6 +393,7 @@ struct ContentView: View {
         TextEditor(text: $model.note)
             .focused($editing)
             .font(.title3)
+            .foregroundStyle(Brand.ink)
             .lineSpacing(3)
             .scrollContentBackground(.hidden)
             .padding(.horizontal, 14)
@@ -305,7 +402,7 @@ struct ContentView: View {
                 if model.note.isEmpty {
                     Text("Tap the mic and talk, or type here.")
                         .font(.title3)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Brand.faint)
                         .padding(.horizontal, 19)
                         .padding(.top, 18)
                         .allowsHitTesting(false)
@@ -324,13 +421,14 @@ struct ContentView: View {
                     }
                     if !model.partial.isEmpty {
                         Text(model.partial)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Brand.graphite)
                     }
                     Color.clear
                         .frame(height: 1)
                         .id("end")
                 }
                 .font(.title3)
+                .foregroundStyle(Brand.ink)
                 .lineSpacing(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 19)
@@ -351,7 +449,7 @@ struct ContentView: View {
     private func problemBanner(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+                .foregroundStyle(BeadTone.amber.deep)
             Text(text)
                 .font(.footnote)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -360,13 +458,13 @@ struct ContentView: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Brand.graphite)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss")
         }
         .padding(14)
-        .background(Color.orange.opacity(0.14),
+        .background(BeadTone.amber.base.opacity(0.22),
                     in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
@@ -391,7 +489,7 @@ struct ContentView: View {
             // when the phone can hear something.
             if model.micState == .listening {
                 WaveformView(meter: model.meter)
-                    .frame(height: 36)
+                    .frame(height: 58)
                     .padding(.horizontal, 8)
             }
 
@@ -429,10 +527,7 @@ struct ContentView: View {
             model.toggleMic()
         } label: {
             ZStack {
-                Circle()
-                    .fill(Brand.accent)
-                    .frame(width: 92, height: 92)
-                    .shadow(color: Brand.accent.opacity(0.35), radius: 14, x: 0, y: 6)
+                Bead(tone: .mic, size: 94)
                 if micWorking {
                     ProgressView()
                         .tint(.white)
@@ -458,11 +553,11 @@ struct ContentView: View {
                 Text("Listening. Tap to stop.")
             }
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Brand.graphite)
         } else {
             Text(micCaptionText)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Brand.graphite)
                 .multilineTextAlignment(.center)
         }
     }
@@ -513,6 +608,8 @@ struct SavedNotesView: View {
                 Text("These are kept on the reader. Tap a note to open it and carry on. Swipe left to delete one.")
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(Brand.paper.ignoresSafeArea())
         .navigationTitle("All notes")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -536,12 +633,12 @@ struct SavedNotesView: View {
             if let preview = item.preview, !preview.isEmpty {
                 Text(preview)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Brand.graphite)
                     .lineLimit(2)
             }
             Text(isOpen ? "On the page now" : date(item))
                 .font(.footnote)
-                .foregroundStyle(isOpen ? Brand.accent : Color.secondary)
+                .foregroundStyle(isOpen ? Brand.accent : Brand.graphite)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -604,6 +701,7 @@ struct TasksView: View {
                     } footer: {
                         syncNote
                     }
+                    .listRowBackground(Brand.card)
                 }
                 .listStyle(.insetGrouped)
                 .contentMargins(.top, 20, for: .scrollContent)
@@ -613,7 +711,7 @@ struct TasksView: View {
                 .scrollDismissesKeyboard(.immediately)
             }
             .padding(.top, 8)
-            .background(Color(.systemGroupedBackground).ignoresSafeArea())
+            .background(Brand.paper.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .toolbar {
                 // Always a way to put the keyboard away and get the tab bar back.
@@ -639,13 +737,14 @@ struct TasksView: View {
                 HStack(alignment: .center) {
                     Text("Tasks")
                         .font(.system(size: 34, weight: .bold))
+                        .foregroundStyle(Brand.ink)
                     Spacer()
                     readerChip
                 }
                 HStack(alignment: .firstTextBaseline) {
                     Text(summary)
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Brand.graphite)
                     Spacer()
                     if doneCount > 0 {
                         Button("Clear completed") {
@@ -671,17 +770,15 @@ struct TasksView: View {
             showReader = true
         } label: {
             HStack(spacing: 8) {
-                Circle()
-                    .fill(chipColor)
-                    .frame(width: 9, height: 9)
+                Bead(tone: chipTone, size: 11)
                 Text(chipTitle)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Brand.ink)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
-            .background(Color(.secondarySystemGroupedBackground), in: Capsule())
-            .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 2)
+            .background(Brand.card, in: Capsule())
+            .shadow(color: Brand.shadow.opacity(0.16), radius: 8, x: 0, y: 2)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(model.isConnected ? "Reader connected" : chipTitle)
@@ -695,11 +792,11 @@ struct TasksView: View {
         return model.hasSeenReader ? "Offline" : "No reader"
     }
 
-    private var chipColor: Color {
+    private var chipTone: BeadTone {
         switch model.link {
-        case .connected: return .green
-        case .offline: return model.hasSeenReader ? .orange : .gray
-        case .checking: return .gray
+        case .connected: return .sage
+        case .offline: return model.hasSeenReader ? .amber : .stone
+        case .checking: return .stone
         }
     }
 
@@ -708,7 +805,7 @@ struct TasksView: View {
             let share = CGFloat(doneCount) / CGFloat(max(1, model.tasks.count))
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color(.systemGray5))
+                    .fill(Brand.well)
                 Capsule()
                     .fill(Brand.accent)
                     .frame(width: doneCount == 0 ? 0 : max(10, geometry.size.width * share))
@@ -732,10 +829,10 @@ struct TasksView: View {
             HStack(spacing: 16) {
                 Image(systemName: task.d ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 26, weight: .light))
-                    .foregroundStyle(task.d ? Brand.accent : Color(.systemGray2))
+                    .foregroundStyle(task.d ? Brand.accent : Brand.faint)
                 Text(task.t)
                     .strikethrough(task.d)
-                    .foregroundStyle(task.d ? Color.secondary : Color.primary)
+                    .foregroundStyle(task.d ? Brand.graphite : Brand.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(minHeight: 46)
@@ -750,7 +847,7 @@ struct TasksView: View {
         HStack(spacing: 16) {
             Image(systemName: "plus.circle")
                 .font(.system(size: 26, weight: .light))
-                .foregroundStyle(isFull ? Color(.systemGray2) : Brand.accent)
+                .foregroundStyle(isFull ? Brand.faint : Brand.accent)
                 .onTapGesture {
                     adding = !isFull
                 }
@@ -773,11 +870,11 @@ struct TasksView: View {
         VStack(spacing: 4) {
             Label(syncTitle, systemImage: syncSymbol)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Brand.graphite)
             TimelineView(.periodic(from: .now, by: 20)) { context in
                 Text(syncDetail(now: context.date))
                     .font(.footnote)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Brand.faint)
                     .multilineTextAlignment(.center)
             }
         }
@@ -846,26 +943,60 @@ struct TasksView: View {
 
 // MARK: - Waveform
 
-/// Bars for the last few seconds of microphone loudness, newest on the right.
+/// The last few seconds of microphone loudness, newest on the right, drawn
+/// like the voice in the drawing on bolovaat.com: a rod for each moment with a
+/// small bead at each end and a bigger one in the middle.
 private struct WaveformView: View {
     @ObservedObject var meter: LevelMeter
 
+    private static let rods = 28
+    /// The colours repeat along the row.
+    private static let tones: [BeadTone] = [.ivory, .clay, .ivory, .sage, .clay, .ivory, .sage]
+
     var body: some View {
-        GeometryReader { geometry in
+        Canvas { context, size in
             let levels = meter.levels
-            let gap: CGFloat = 3
-            let barWidth = max(1, (geometry.size.width - gap * CGFloat(levels.count - 1)) / CGFloat(levels.count))
-            HStack(alignment: .center, spacing: gap) {
-                ForEach(levels.indices, id: \.self) { index in
-                    Capsule()
-                        .fill(Brand.accent)
-                        .frame(width: barWidth,
-                               height: max(3, WaveformView.height(levels[index]) * geometry.size.height))
+            let perRod = max(1, levels.count / WaveformView.rods)
+            let step = size.width / CGFloat(WaveformView.rods)
+            let middle = size.height / 2
+            var lifted = context
+            lifted.addFilter(.shadow(color: Brand.shadow.opacity(0.3), radius: 1.5, x: 0, y: 1.5))
+
+            for rod in 0..<WaveformView.rods {
+                // A rod stands for a few readings and shows the loudest.
+                var peak: Float = 0
+                let first = rod * perRod
+                let end = min(levels.count, first + perRod)
+                if first < end {
+                    for index in first..<end {
+                        peak = max(peak, levels[index])
+                    }
                 }
+                let share = WaveformView.height(peak)
+                let x = step * (CGFloat(rod) + 0.5)
+                let reach = share * (middle - 4)
+                let tone = WaveformView.tones[rod % WaveformView.tones.count]
+                if reach > 4 {
+                    var line = Path()
+                    line.move(to: CGPoint(x: x, y: middle - reach))
+                    line.addLine(to: CGPoint(x: x, y: middle + reach))
+                    context.stroke(line, with: .color(tone.deep.opacity(0.6)), lineWidth: 1.5)
+                    WaveformView.bead(lifted, at: CGPoint(x: x, y: middle - reach), radius: 2.6, tone: .ivory)
+                    WaveformView.bead(lifted, at: CGPoint(x: x, y: middle + reach), radius: 2.6, tone: .ivory)
+                }
+                WaveformView.bead(lifted, at: CGPoint(x: x, y: middle), radius: 2.4 + share * 3.6, tone: tone)
             }
-            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .center)
         }
         .accessibilityHidden(true)
+    }
+
+    private static func bead(_ context: GraphicsContext, at centre: CGPoint, radius: CGFloat, tone: BeadTone) {
+        let box = CGRect(x: centre.x - radius, y: centre.y - radius, width: radius * 2, height: radius * 2)
+        context.fill(Path(ellipseIn: box),
+                     with: .radialGradient(Gradient(colors: [tone.light, tone.base, tone.deep]),
+                                           center: CGPoint(x: centre.x - radius * 0.3, y: centre.y - radius * 0.35),
+                                           startRadius: 0,
+                                           endRadius: radius * 1.5))
     }
 
     /// Loudness on a decibel scale, so quiet speech still shows: -50 dB is
@@ -919,7 +1050,7 @@ struct SettingsView: View {
                         Text(wordsDetail)
                     } label: {
                         Label("Names and words", systemImage: "textformat.abc")
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Brand.ink)
                     }
                 }
             } header: {
@@ -936,7 +1067,7 @@ struct SettingsView: View {
                     }
                 } label: {
                     Label("Replace with reader note", systemImage: "arrow.left.arrow.right")
-                        .foregroundStyle(model.isConnected ? Color.primary : Color.secondary)
+                        .foregroundStyle(model.isConnected ? Brand.ink : Brand.graphite)
                 }
                 .disabled(!model.isConnected)
                 Button(role: .destructive) {
@@ -962,7 +1093,7 @@ struct SettingsView: View {
                     Text(Self.version)
                 } label: {
                     Label("Version", systemImage: "info.circle")
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Brand.ink)
                 }
             } header: {
                 Text("About")
@@ -970,6 +1101,8 @@ struct SettingsView: View {
                 Text("bolovaat doesn't collect your data. Speech is turned into text on this iPhone.")
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(Brand.paper.ignoresSafeArea())
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Clear the note on this iPhone and on the reader?",
@@ -987,31 +1120,29 @@ struct SettingsView: View {
         HStack(spacing: 14) {
             Image(systemName: "ipad")
                 .font(.system(size: 22, weight: .regular))
-                .foregroundStyle(.primary)
+                .foregroundStyle(Brand.ink)
                 .frame(width: 48, height: 48)
-                .background(Color(.tertiarySystemFill),
+                .background(Brand.well,
                             in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
                 Text(model.host)
                     .font(.body.weight(.semibold))
                 HStack(spacing: 6) {
-                    Circle()
-                        .fill(readerColor)
-                        .frame(width: 9, height: 9)
+                    Bead(tone: readerTone, size: 11)
                     Text(readerLine)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Brand.graphite)
                 }
             }
         }
         .padding(.vertical, 4)
     }
 
-    private var readerColor: Color {
+    private var readerTone: BeadTone {
         switch model.link {
-        case .checking: return .gray
-        case .offline: return model.hasSeenReader ? .orange : .gray
-        case .connected: return .green
+        case .checking: return .stone
+        case .offline: return model.hasSeenReader ? .amber : .stone
+        case .connected: return .sage
         }
     }
 
@@ -1038,11 +1169,11 @@ private struct LinkRow: View {
     var body: some View {
         HStack {
             Label(title, systemImage: symbol)
-                .foregroundStyle(.primary)
+                .foregroundStyle(Brand.ink)
             Spacer()
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Brand.faint)
         }
     }
 }
@@ -1093,6 +1224,8 @@ struct ReaderSetupView: View {
             addressSection
         }
         .scrollDismissesKeyboard(.immediately)
+        .scrollContentBackground(.hidden)
+        .background(Brand.paper.ignoresSafeArea())
         .navigationTitle("E-ink reader")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
@@ -1128,7 +1261,7 @@ struct ReaderSetupView: View {
                     .font(.headline)
                 Text(statusDetail)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Brand.graphite)
                     .fixedSize(horizontal: false, vertical: true)
                 if case .running(let fraction) = model.search {
                     ProgressView(value: fraction)
@@ -1141,9 +1274,9 @@ struct ReaderSetupView: View {
 
     private var statusTint: Color {
         switch stage {
-        case .connected: return .green
-        case .notFound, .noWiFi, .offline: return .orange
-        case .searching, .checking, .fresh: return .gray
+        case .connected: return BeadTone.sage.deep
+        case .notFound, .noWiFi, .offline: return BeadTone.amber.deep
+        case .searching, .checking, .fresh: return Brand.faint
         }
     }
 
@@ -1348,7 +1481,7 @@ private struct StepRow: View {
                     .font(.subheadline.weight(.semibold))
                 Text(detail)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Brand.graphite)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1372,7 +1505,7 @@ private struct TipRow: View {
                     .font(.subheadline.weight(.semibold))
                 Text(detail)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Brand.graphite)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1419,7 +1552,7 @@ struct WordsView: View {
                             Text(item.meant)
                             Text("instead of \(item.heard)")
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Brand.graphite)
                         }
                     }
                     .onDelete { offsets in
@@ -1433,6 +1566,8 @@ struct WordsView: View {
             }
         }
         .scrollDismissesKeyboard(.immediately)
+        .scrollContentBackground(.hidden)
+        .background(Brand.paper.ignoresSafeArea())
         .navigationTitle("Names and words")
         .navigationBarTitleDisplayMode(.inline)
     }
