@@ -25,6 +25,19 @@ private enum Brand {
     }
 }
 
+/// The two faces from bolovaat.com, bundled in Fonts/: Afacad Flux for the big
+/// titles and JetBrains Mono for small technical lines (an address, a count).
+/// Both scale with Dynamic Type. If a face is missing, iOS uses its own font.
+private enum Typeface {
+    static func display(_ size: CGFloat, relativeTo style: Font.TextStyle = .largeTitle) -> Font {
+        .custom("AfacadFlux-Bold", size: size, relativeTo: style)
+    }
+
+    static func mono(_ size: CGFloat, relativeTo style: Font.TextStyle = .footnote) -> Font {
+        .custom("JetBrainsMono-Regular", size: size, relativeTo: style)
+    }
+}
+
 private extension UIColor {
     convenience init(hex: UInt32) {
         self.init(red: CGFloat((hex >> 16) & 0xFF) / 255,
@@ -267,7 +280,8 @@ struct ContentView: View {
                 HStack(spacing: 10) {
                     Bead(tone: .clay, size: 20)
                     Text("bolovaat")
-                        .font(.system(size: 34, weight: .bold))
+                        .font(Typeface.display(38))
+                        .tracking(-0.4)
                         .foregroundStyle(Brand.ink)
                 }
                 Text("Your voice, on your reader.")
@@ -303,7 +317,7 @@ struct ContentView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Brand.ink)
                     Text(statusDetail)
-                        .font(.footnote)
+                        .font(Typeface.mono(12))
                         .foregroundStyle(Brand.graphite)
                 }
                 Spacer(minLength: 8)
@@ -736,14 +750,15 @@ struct TasksView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .center) {
                     Text("Tasks")
-                        .font(.system(size: 34, weight: .bold))
+                        .font(Typeface.display(38))
+                        .tracking(-0.4)
                         .foregroundStyle(Brand.ink)
                     Spacer()
                     readerChip
                 }
                 HStack(alignment: .firstTextBaseline) {
                     Text(summary)
-                        .font(.callout)
+                        .font(Typeface.mono(13, relativeTo: .callout))
                         .foregroundStyle(Brand.graphite)
                     Spacer()
                     if doneCount > 0 {
@@ -1091,6 +1106,7 @@ struct SettingsView: View {
                 }
                 LabeledContent {
                     Text(Self.version)
+                        .font(Typeface.mono(15, relativeTo: .body))
                 } label: {
                     Label("Version", systemImage: "info.circle")
                         .foregroundStyle(Brand.ink)
@@ -1126,7 +1142,7 @@ struct SettingsView: View {
                             in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
                 Text(model.host)
-                    .font(.body.weight(.semibold))
+                    .font(Typeface.mono(16, relativeTo: .body))
                 HStack(spacing: 6) {
                     Bead(tone: readerTone, size: 11)
                     Text(readerLine)
@@ -1358,9 +1374,15 @@ struct ReaderSetupView: View {
 
     private var connectedSection: some View {
         Section {
-            LabeledContent("Address", value: model.readerAddress ?? model.host)
+            LabeledContent("Address") {
+                Text(model.readerAddress ?? model.host)
+                    .font(Typeface.mono(15, relativeTo: .body))
+            }
             if case .connected(let battery) = model.link, let battery {
-                LabeledContent("Battery", value: "\(battery)%")
+                LabeledContent("Battery") {
+                    Text("\(battery)%")
+                        .font(Typeface.mono(15, relativeTo: .body))
+                }
             }
             if let signal = signalWords {
                 LabeledContent("Wi-Fi signal", value: signal)

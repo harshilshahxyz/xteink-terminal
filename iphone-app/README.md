@@ -130,6 +130,7 @@ no change:
 | `bolovaat/NoteModel.swift` | The note, saved notes, tasks, name fixes, the link to the reader, and when to send |
 | `bolovaat/ContentView.swift` | Every screen: Notes, All notes, Tasks, Settings, the reader screen, Names and words |
 | `bolovaat/Info.plist` | Permission messages, permission to use plain HTTP on the local network, and the export-compliance answer (no encryption of its own) |
+| `bolovaat/Fonts/` | The two faces from bolovaat.com: Afacad Flux Bold for the big titles and JetBrains Mono for small technical lines (the reader's address, the task count). Each is one weight, cut from the variable font in [google/fonts](https://github.com/google/fonts), with its licence (SIL Open Font License) beside it. `Info.plist` lists them under `UIAppFonts`. |
 | `bolovaat/Assets.xcassets` | The app icon and the accent colour |
 | `bolovaat/PrivacyInfo.xcprivacy` | Apple's privacy manifest: no tracking, no data collected, and the app's own saved settings |
 
