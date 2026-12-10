@@ -7,26 +7,23 @@
 Turn an Xteink e-reader into a small Wi-Fi e-ink screen for your desk. From any browser you can type notes, keep a to-do list, run a timer, ask Claude (or any model via OpenRouter) or run Python, and it all shows up on the reader. With the [bolovaat](https://bolovaat.com/) iPhone app you can talk instead of typing. You can also mirror a terminal window from your computer.
 
 <p align="center">
-  <img src="docs/media/hero.gif" width="640" alt="The X4 Pro screen, rendered by the real firmware: a note typed letter by letter, a sign that says In a meeting, a task getting checked off, a Focus timer counting down, and Python output">
+  <img src="docs/media/phone-demo.gif" width="640" alt="A photo of an iPhone running bolovaat next to an X4 Pro reader, with three captions shown in turn: Tap the mic and talk. Your words become a note on the phone. The note shows up on the e-ink reader.">
 </p>
+<p align="center"><sub>bolovaat on an iPhone next to an X4 Pro. This was filmed with an earlier version of the app, so the app looks different now. Its current screens are <a href="#talk-to-it-bolovaat-for-iphone">further down</a>.</sub></p>
 
-<table>
-  <tr>
-    <td align="center" width="50%"><img src="docs/media/demo-weather.gif" width="320" alt="Asking Claude about the weather in Apex, NC; the reader shows Thinking, then Searching the web, then the forecast"><br><sub><b>Ask Claude, with web search.</b> The reader shows Thinking…, then Searching the web…, then the forecast.</sub></td>
-    <td align="center" width="50%"><img src="docs/media/demo-christmas.gif" width="320" alt="Asking how many days until Christmas; the reader answers with today's date and the countdown"><br><sub><b>Knows today's date.</b> "How many days till Christmas?"</sub></td>
-  </tr>
-</table>
-
-<sub>Typing is sped up in the clips. The answers appear at real e-ink speed.</sub>
+[What it does](#what-it-does-x4-pro) · [bolovaat for iPhone](#talk-to-it-bolovaat-for-iphone) · [Pick your device](#pick-your-device) · [Install from your browser](#install-from-your-browser-x4-pro) · [Build from source](#quick-start-from-source-x4-pro-macos) · [Where this is going](#where-this-is-going)
 
 ## What it does (X4 Pro)
 
 The reader joins your Wi-Fi and serves a control page at **http://x4pro.local**. You type on your computer or phone, and the reader shows it.
 
+<p align="center">
+  <img src="docs/media/hero.gif" width="640" alt="The X4 Pro screen, rendered by the real firmware: a note typed letter by letter, a sign that says In a meeting, a task getting checked off, a Focus timer counting down, and Python output">
+</p>
+
 | | |
 |---|---|
-| **Notes** | Type in the browser and the text streams to the e-ink screen. Saved on the reader. |
-| **More than one note** | **Save** keeps the note you are writing, **New note** starts another, and **All notes** shows every saved note as a sheet you can tap to reopen and carry on. Up to 32, kept on the reader itself (no SD card needed). |
+| **Notes** | Type in the browser and the text streams to the e-ink screen. **Save** keeps the note you are writing, **New note** starts another, and **All notes** shows every saved note as a sheet you can tap to reopen and carry on. Up to 32, kept on the reader itself (no SD card needed). |
 | **Tasks** | A to-do list you manage from the page, shown on the reader as a checklist. Saved on the reader. |
 | **Timer** | A countdown in big digits with a progress bar. It runs on the reader, so it keeps going after you close the page. |
 | **Frontlight** | Brightness and warm/cool color from the reader (Menu → Light, or hold the Home key) or a slider on the page. Fine steps at the dim end for night reading. |
@@ -36,7 +33,16 @@ The reader joins your Wi-Fi and serves a control page at **http://x4pro.local**.
 | **Clock & battery** | A status bar with the date, time and charge. A hardware clock keeps time while the reader is off. |
 | **Power off** | Your list stays on screen with no power, because that's how e-ink works. Press the power button to wake it. |
 | **Terminal mirror** | `mac-bridge/x4_tmux_bridge.py` sends a `tmux` pane to the reader. Works on both devices. |
-| **Talk to it (iPhone)** | [bolovaat](https://bolovaat.com/) is an iPhone app ([source](iphone-app/)): tap the mic and talk, and the note shows up on the reader. Speech becomes text on the phone itself. Early version, built from source with Xcode. |
+| **Talk to it (iPhone)** | [bolovaat](https://bolovaat.com/) is an iPhone app ([App Store](https://apps.apple.com/us/app/bolovaat/id6844530296), [source](iphone-app/)): tap the mic and talk, and the note shows up on the reader. Speech becomes text on the phone itself. |
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="docs/media/demo-weather.gif" width="320" alt="Asking Claude about the weather in Apex, NC; the reader shows Thinking, then Searching the web, then the forecast"><br><sub><b>Ask Claude, with web search.</b> The reader shows Thinking…, then Searching the web…, then the forecast.</sub></td>
+    <td align="center" width="50%"><img src="docs/media/demo-christmas.gif" width="320" alt="Asking how many days until Christmas; the reader answers with today's date and the countdown"><br><sub><b>Knows today's date.</b> "How many days till Christmas?"</sub></td>
+  </tr>
+</table>
+
+<sub>Typing is sped up in the clips. The answers appear at real e-ink speed.</sub>
 
 <p align="center">
   <img src="docs/media/screens/tasks.png" width="260" alt="To-do list with the clock and battery bar">
@@ -68,9 +74,11 @@ The sidebar's **reader mirror** shows the exact image on the e-ink screen, sent 
 ## Talk to it: bolovaat for iPhone
 
 <p align="center">
-  <img src="docs/media/app/bolovaat-screens.png" width="620" alt="Two iPhone screenshots. Left: the Notes screen with the reader connected at 92% battery, an empty note, and the mic button. Right: the Tasks tab with an Add a task field.">
+  <img src="docs/media/app-store/01-notes.png" width="200" alt="bolovaat's Notes screen: Reader connected, a dictated note in three paragraphs, and the mic button">
+  <img src="docs/media/app-store/02-tasks.png" width="200" alt="The Tasks tab: 2 of 4 completed, two tasks ticked off, and Synced with your reader">
+  <img src="docs/media/app-store/03-reader.png" width="200" alt="The E-ink reader screen: Reader connected, its address, battery at 98% and a strong Wi-Fi signal">
 </p>
-<p align="center"><sub>bolovaat on an iPhone with an X4 Pro connected: Notes and Tasks.</sub></p>
+<p align="center"><sub>bolovaat with an X4 Pro connected: Notes, Tasks, and the reader's own screen.</sub></p>
 
 [bolovaat](https://bolovaat.com/) turns the iPhone into the reader's microphone and keyboard. Tap the mic and talk; the words appear on the phone and, a second or two later, on the reader's Notes page. Speech becomes text on the phone itself, so there is no account and nothing goes to a server. It also works with no reader at all, as a place to dictate and keep a note.
 
@@ -79,17 +87,9 @@ The sidebar's **reader mirror** shows the exact image on the e-ink screen, sent 
 - **Tasks:** the reader's task list on your phone. Tick a task on either one and the other follows.
 - **Finding the reader:** the app looks for it on your Wi-Fi by itself and says what is wrong when it can't reach it.
 
-It is not on the App Store yet. To run it now you need a Mac with Xcode and an iPhone on iOS 26 or later:
+**Get it:** [bolovaat on the App Store](https://apps.apple.com/us/app/bolovaat/id6844530296), for iPhone on iOS 26 or later. Allow **Microphone** and **Local Network** when the app asks. The first tap on the mic downloads the speech model, which can take a minute. The phone and the reader have to be on the same Wi-Fi.
 
-1. Open `iphone-app/bolovaat.xcodeproj` in Xcode.
-2. Click the blue **bolovaat** project icon, pick the **bolovaat** target, open **Signing & Capabilities** and choose your **Team**. A free Apple account works; the app then needs re-running from Xcode every 7 days.
-3. Plug the iPhone in, unlock it, and tap **Trust**. Pick it in the device menu at the top of the Xcode window and press **Run** (▶).
-4. The first run stops and asks for **Developer Mode**: on the phone, Settings → Privacy & Security → Developer Mode, then let it restart and press Run again.
-5. Allow **Microphone** and **Local Network** when the app asks. The first tap on the mic downloads the speech model, which can take a minute.
-
-The phone and the reader have to be on the same Wi-Fi. One thing that catches people out: while a Mac is showing or controlling the iPhone's screen (Xcode's Device Hub, or iPhone Mirroring), apps on the phone get silence from the microphone. Close that and use the phone itself to dictate.
-
-More detail, and what to do when something goes wrong, is in [`iphone-app/README.md`](iphone-app/README.md).
+To build it yourself with Xcode, and for what to do when something goes wrong, see [`iphone-app/README.md`](iphone-app/README.md).
 
 ## Pick your device
 
@@ -152,9 +152,9 @@ No `usbmodem` port? See [Troubleshooting](native-firmware/x4pro-terminal/README.
 
 The reader started as a screen you type to from a browser. The direction now is to make it something you can talk to, with your phone as its microphone and keyboard.
 
-- **Now:** [bolovaat](iphone-app/) on an iPhone. Talk or type, and the note lands on the reader over Wi-Fi. The reader keeps more than one note, and the app lists them, shares the task list, and finds the reader by itself.
+- **Now:** [bolovaat](https://apps.apple.com/us/app/bolovaat/id6844530296) is on the App Store. Talk or type, and the note lands on the reader over Wi-Fi. The reader keeps more than one note, and the app lists them, shares the task list, and finds the reader by itself.
 - **Next:** setting up the reader's Wi-Fi from the phone, so a new reader never needs the iPhone's Wi-Fi settings. Then the same app over Bluetooth, so it works away from Wi-Fi; the X4 Pro firmware already has the [Bluetooth text link](native-firmware/x4pro-terminal/README.md#bluetooth-protocol) for it.
-- **After that:** the App Store, and live captions from the phone's microphone.
+- **After that:** live captions from the phone's microphone.
 
 ## Repository layout
 
@@ -165,7 +165,7 @@ native-firmware/
     test/host/      Compiles the firmware on your computer, checks it, renders its screens
   x4-terminal/      Original X4 firmware (ESP32-C3, GxEPD2)
 mac-bridge/         tmux → reader bridge (works with both)
-iphone-app/         bolovaat: dictate on an iPhone, the note shows on the X4 Pro (early version)
+iphone-app/         bolovaat: dictate on an iPhone, the note shows on the X4 Pro
 freeink-sdk/        Hardware layer for the X4 Pro (git submodule)
 docs/media/         Photos, demo clips, rendered screens, app screenshots
 .github/workflows/  CI: host test + firmware build, binaries attached to releases

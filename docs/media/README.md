@@ -6,7 +6,8 @@ Images used in the main README:
 - `demo-weather.gif`: Ask Claude with web search
 - `demo-christmas.gif`: Ask Claude using today's date
 - `screens/notes-save.png`, `notes-saved.png`, `all-notes.png`: the saved-notes screens, rendered from the real firmware by `make-stills.sh`
-- `app/bolovaat-screens.png`: the iPhone app's Notes and Tasks screens. Real screenshots from an iPhone (December 2026), cropped to the phone and set side by side.
+- `phone-demo.gif`: the photo of bolovaat on an iPhone next to an X4 Pro, with captions that step through what happens. Built by `make-phone-demo.py` from `phone-and-reader.jpg`, one frame of a phone video. The photo shows an earlier version of the app, and the GIF says so.
+- `app-store/01-notes.png`, `02-tasks.png`, `03-reader.png`: the app's App Store screenshots (Notes, Tasks, the reader's screen), taken in the iPhone 17 simulator with a real X4 Pro connected.
 
 Keep GIFs under about 3 MB: 340px wide at 8 fps with a 64-color palette works well. The ffmpeg command is at the bottom of this file.
 
