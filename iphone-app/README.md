@@ -10,9 +10,11 @@ later), so there is no computer in the loop and no cloud account. A microphone
 plugged into the phone, like a clip-on lavalier, is used automatically.
 
 <p align="center">
-  <img src="../docs/media/app/bolovaat-screens.png" width="560" alt="Two iPhone screenshots. Left: the Notes screen with the reader connected at 92% battery, an empty note, and the mic button. Right: the Tasks tab with an Add a task field.">
+  <img src="../docs/media/app-store/01-notes.png" width="190" alt="bolovaat's Notes screen: Reader connected, a dictated note in three paragraphs, and the mic button">
+  <img src="../docs/media/app-store/02-tasks.png" width="190" alt="The Tasks tab: 2 of 4 completed, two tasks ticked off, and Synced with your reader">
+  <img src="../docs/media/app-store/03-reader.png" width="190" alt="The E-ink reader screen: Reader connected, its address, battery at 98% and a strong Wi-Fi signal">
 </p>
-<p align="center"><sub>Screenshots from an iPhone, with an X4 Pro connected.</sub></p>
+<p align="center"><sub>Notes, Tasks, and the reader's own screen, with an X4 Pro connected.</sub></p>
 
 **Status: early (v1).** It builds and runs on a real iPhone (checked on iOS 27
 against a real X4 Pro): typed and dictated notes reach the reader. Dictation
@@ -133,8 +135,8 @@ no change:
 
 ## App Store
 
-The app is not on the App Store yet. These are the two public pages a listing
-needs, and the app links to both from Settings:
+The app is [on the App Store](https://apps.apple.com/us/app/bolovaat/id6844530296). These are the two public pages
+the listing needs, and the app links to both from Settings:
 
 - Privacy policy: <https://bolovaat.com/privacy.html>
 - Support: <https://bolovaat.com/support.html>
