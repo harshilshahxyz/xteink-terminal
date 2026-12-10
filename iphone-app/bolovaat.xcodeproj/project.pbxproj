@@ -15,6 +15,8 @@
 		B00000000000000000000006 /* ReaderText.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000006 /* ReaderText.swift */; };
 		B00000000000000000000007 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000008 /* Assets.xcassets */; };
 		B00000000000000000000008 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000009 /* PrivacyInfo.xcprivacy */; };
+		B00000000000000000000009 /* AfacadFlux-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000000A /* AfacadFlux-Bold.ttf */; };
+		B0000000000000000000000A /* JetBrainsMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000000B /* JetBrainsMono-Regular.ttf */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -28,6 +30,8 @@
 		F00000000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		F00000000000000000000008 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F00000000000000000000009 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		F0000000000000000000000A /* AfacadFlux-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Fonts/AfacadFlux-Bold.ttf"; sourceTree = "<group>"; };
+		F0000000000000000000000B /* JetBrainsMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Fonts/JetBrainsMono-Regular.ttf"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -61,6 +65,8 @@
 				F00000000000000000000008 /* Assets.xcassets */,
 				F00000000000000000000007 /* Info.plist */,
 				F00000000000000000000009 /* PrivacyInfo.xcprivacy */,
+				F0000000000000000000000A /* AfacadFlux-Bold.ttf */,
+				F0000000000000000000000B /* JetBrainsMono-Regular.ttf */,
 			);
 			path = bolovaat;
 			sourceTree = "<group>";
@@ -133,6 +139,8 @@
 			files = (
 				B00000000000000000000007 /* Assets.xcassets in Resources */,
 				B00000000000000000000008 /* PrivacyInfo.xcprivacy in Resources */,
+				B00000000000000000000009 /* AfacadFlux-Bold.ttf in Resources */,
+				B0000000000000000000000A /* JetBrainsMono-Regular.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
