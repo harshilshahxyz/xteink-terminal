@@ -7,9 +7,9 @@
 Turn an Xteink e-reader into a small Wi-Fi e-ink screen for your desk. From any browser you can type notes, keep a to-do list, run a timer, ask Claude (or any model via OpenRouter) or run Python, and it all shows up on the reader. With the [bolovaat](https://bolovaat.com/) iPhone app you can talk instead of typing. You can also mirror a terminal window from your computer.
 
 <p align="center">
-  <img src="docs/media/phone-demo.gif" width="640" alt="A photo of an iPhone running bolovaat next to an X4 Pro reader, with three captions shown in turn: Tap the mic and talk. Your words become a note on the phone. The note shows up on the e-ink reader.">
+  <img src="docs/media/phone-demo.gif" width="640" alt="A short clip of an iPhone running bolovaat next to an X4 Pro reader. A finger taps the mic, the spoken sentence appears as a note on the phone, and then the same note appears on the reader. Three captions are shown in turn: Tap the mic and talk. Your words become a note on the phone. The note shows up on the e-ink reader.">
 </p>
-<p align="center"><sub>bolovaat on an iPhone next to an X4 Pro. This was filmed with an earlier version of the app, so the app looks different now. Its current screens are <a href="#talk-to-it-bolovaat-for-iphone">further down</a>.</sub></p>
+<p align="center"><sub>bolovaat on an iPhone next to an X4 Pro, at real speed, with one pause so you can read the caption. This was filmed with an earlier version of the app, so the app looks different now. Its current screens are <a href="#talk-to-it-bolovaat-for-iphone">further down</a>.</sub></p>
 
 [What it does](#what-it-does-x4-pro) · [bolovaat for iPhone](#talk-to-it-bolovaat-for-iphone) · [Pick your device](#pick-your-device) · [Install from your browser](#install-from-your-browser-x4-pro) · [Build from source](#quick-start-from-source-x4-pro-macos) · [Where this is going](#where-this-is-going)
 
