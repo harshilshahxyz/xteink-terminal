@@ -5,7 +5,7 @@ Images used in the main README:
 - `hero.gif`: the reader's screens (typing, sign, tasks, timer, Python), rendered from the real firmware by `make-hero.sh`
 - `demo-weather.gif`: Ask Claude with web search
 - `demo-christmas.gif`: Ask Claude using today's date
-- `screens/notes-save.png`, `notes-saved.png`, `all-notes.png`: the saved-notes screens, rendered from the real firmware by `make-stills.sh`
+- `screens/notes-save.png`, `notes-saved.png`, `all-notes.png`, `tasks.png`, `timer-presets.png`, `timer.png`, `menu.png`, `menu-edit.png`, `light.png`, `draw.png`: reader screens, rendered from the real firmware by `make-stills.sh` (the drawing is made of pen frames fed through the same code the touchscreen uses)
 - `phone-demo.gif`: a clip of bolovaat on an iPhone next to an X4 Pro, with captions that step through what happens: tap the mic, the note appears on the phone, then on the reader. Built by `make-phone-demo.py` from `phone-and-reader.mp4`, a phone video with the sound taken off. It plays at real speed and is held still twice so the captions can be read. The clip shows an earlier version of the app, and the GIF says so. It is 640px wide, so the script runs it through `gifsicle --lossy` to stay under 3 MB.
 - `app-store/01-notes.png`, `02-tasks.png`, `03-reader.png`: the app's App Store screenshots (Notes, Tasks, the reader's screen), taken in the iPhone 17 simulator with a real X4 Pro connected.
 

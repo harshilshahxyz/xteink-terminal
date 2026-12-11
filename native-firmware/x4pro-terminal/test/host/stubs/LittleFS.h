@@ -15,6 +15,8 @@ class File {
     return n;
   }
   size_t print(const String& s) { if (!ok || !writing) return 0; *target += s.s; return s.s.size(); }
+  size_t write(const uint8_t* b, size_t n) { if (!ok || !writing) return 0; target->append((const char*)b, n); return n; }
+  size_t read(uint8_t* out, size_t n) { return readBytes((char*)out, n); }
   size_t size() const { return ok ? target->size() : 0; }
   void close() { ok = false; }
  private:

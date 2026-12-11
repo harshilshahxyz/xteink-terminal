@@ -21,6 +21,8 @@
  *   Tap a task to check it off; tap timer buttons; swipe left/right to switch
  *   Notes / Tasks / Timer; swipe up/down to scroll long text; Home key: menu,
  *   hold Home: frontlight on/off. Tab bar along the bottom for all of it.
+ *   Draw: write or sketch with a capacitive stylus (or a finger); the ink shows
+ *   up as you go, and the drawing is kept on the reader.
  */
 
 #include <Arduino.h>
@@ -61,6 +63,8 @@
 #include <esp_sntp.h>
 #include <esp_sleep.h>
 #include <driver/gpio.h>
+#include <atomic>
+#include <math.h>
 #if __has_include(<BLEDevice.h>)  // the ESP32 core's BLE library (absent in the host test)
 #include <BLEDevice.h>
 #include <BLEServer.h>
@@ -122,6 +126,15 @@ class Canvas : public GFXcanvas1 {
     uint16_t getTextColor() const { return textcolor; }
 };
 Canvas canvas(W, H);
+const uint32_t FRAME_BYTES = (uint32_t)W / 8 * H;  // 48000
+
+// Screen-sized buffers beyond the canvas go to PSRAM: there's 8 MB of it.
+uint8_t* bigBuffer(size_t n) {
+#ifdef BOARD_HAS_PSRAM
+    if (void* p = ps_malloc(n)) return (uint8_t*)p;
+#endif
+    return (uint8_t*)malloc(n);
+}
 
 // ============================================================================
 // TYPOGRAPHY
@@ -145,6 +158,7 @@ struct Style {
     bool invert = false;
     bool statusBar = true;
     bool nav = true;  // touch buttons along the bottom of the reader
+    bool quick = true;  // small changes refresh only the part of the screen that changed
 } style;
 
 const GFXfont* styleFont() { return FONTS[style.family][min<int>(style.size, 3)]; }
@@ -169,8 +183,9 @@ Preferences prefs;
 Rtc rtc;
 BatteryMonitor* battery = nullptr;
 
-enum Mode : uint8_t { WAITING, NOTES, TODO, ANSWER, TERMINAL, TIMER, MENU, TOUCHTEST, LIGHT, NOTELIST };
-const char* const MODE_NAMES[] = {"waiting", "notes", "todo", "answer", "terminal", "timer", "menu", "touchtest", "light", "notelist"};
+// New modes go at the end: the saved mode is stored as its number.
+enum Mode : uint8_t { WAITING, NOTES, TODO, ANSWER, TERMINAL, TIMER, MENU, TOUCHTEST, LIGHT, NOTELIST, SKETCH, MENUEDIT };
+const char* const MODE_NAMES[] = {"waiting", "notes", "todo", "answer", "terminal", "timer", "menu", "touchtest", "light", "notelist", "sketch", "menuedit"};
 Mode mode = WAITING;
 Mode modeBeforeMenu = NOTES;
 
@@ -183,7 +198,29 @@ struct TouchCfg {
     bool flipY = false;
     bool wake = false;   // keep the touch controller powered while off, so a tap wakes the reader
 } touchCfg;
-unsigned long touchIgnoreUntil = 0;
+volatile unsigned long touchIgnoreUntil = 0;
+
+// The touch controller is read on its own task (see TOUCH), which queues what
+// it saw here; the main loop takes the events off in order. One writer, one
+// reader, so the two indexes are all the locking it needs.
+enum TouchEvKind : uint8_t { EV_DOWN, EV_TAP, EV_SWIPE, EV_HOME, EV_HOME_LONG, EV_FRAME };
+struct TouchEv {
+    uint8_t kind;
+    uint8_t count;     // EV_FRAME: contacts on the glass (up to 4 are listed)
+    uint16_t contact;  // EV_DOWN / EV_TAP / EV_SWIPE: which touch, so a tap can be matched to its touch-down
+    uint32_t at;       // millis() when it was read
+    float x[4], y[4];  // normalized panel coordinates; EV_SWIPE: [0] start, [1] end
+};
+// Taps and swipes older than this are dropped rather than acted on late (the
+// loop can be held up for a while, e.g. reconnecting to Wi-Fi). Pen frames are
+// always used: ink that catches up is better than ink that's lost.
+const uint32_t TOUCH_STALE_MS = 2000;
+const uint8_t TOUCH_RING = 128;
+TouchEv touchRing[TOUCH_RING];
+std::atomic<uint8_t> touchHead{0}, touchTail{0};
+std::atomic<bool> penMode{false};  // Draw is up: send every contact frame, not taps and swipes
+uint16_t actedContact = 0;         // main loop: the touch that already acted on touch-down
+volatile uint32_t touchDropped = 0;  // events lost because the queue was full
 uint8_t touchTestPhase = 0;  // 0: tap the target, 1: free tapping to check
 const uint8_t TOUCH_DOTS = 12;
 int16_t dotX[TOUCH_DOTS], dotY[TOUCH_DOTS];
@@ -194,7 +231,9 @@ enum HitKind : uint8_t {
     HIT_TODO, HIT_TIMER_TOGGLE, HIT_TIMER_ADD, HIT_TIMER_CANCEL, HIT_TIMER_PRESET, HIT_TIMER_AGAIN, HIT_MENU,
     HIT_NAV, HIT_SCROLL, HIT_TEST_DONE,
     HIT_LIGHT_TOGGLE, HIT_LIGHT_DOWN, HIT_LIGHT_UP, HIT_LIGHT_BAR, HIT_WARM_DOWN, HIT_WARM_UP, HIT_WARM_BAR,
-    HIT_NOTE_SAVE, HIT_NOTE_NEW, HIT_NOTE_OPEN, HIT_NOTE_LIST
+    HIT_NOTE_SAVE, HIT_NOTE_NEW, HIT_NOTE_OPEN, HIT_NOTE_LIST,
+    HIT_PEN_TOOL, HIT_PEN_UNDO, HIT_PEN_CLEAR,
+    HIT_MENU_EDIT, HIT_EDIT_TAB, HIT_EDIT_MENU, HIT_EDIT_DONE
 };
 struct Hit {
     int16_t x, y, w, h;
@@ -209,8 +248,20 @@ void addHit(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t kind, uint16_t a
     if (hitCount < MAX_HITS) hits[hitCount++] = {x, y, w, h, kind, arg};
 }
 
-enum MenuItem : uint8_t { MI_NOTES, MI_TASKS, MI_TIMER, MI_LIGHT, MI_SIZE, MI_REFRESH, MI_INFO, MI_TOUCH, MI_OFF };
-const char* const MENU_LABELS[] = {"Notes", "Tasks", "Timer", "Light", "Text size", "Full refresh", "Show address", "Touch test", "Turn off"};
+// Everything the tab bar and the menu can hold. The numbers are bit positions
+// in the saved layout, so new items go at the end.
+enum MenuItem : uint8_t { MI_NOTES, MI_TASKS, MI_TIMER, MI_LIGHT, MI_SIZE, MI_REFRESH, MI_INFO, MI_TOUCH, MI_OFF, MI_DRAW, MI_COUNT };
+const char* const MENU_LABELS[] = {"Notes", "Tasks", "Timer", "Light", "Text size", "Full refresh", "Address", "Touch test", "Turn off", "Draw"};
+const char* const MENU_KEYS[] = {"notes", "tasks", "timer", "light", "size", "refresh", "address", "touchtest", "off", "draw"};
+// The order they're shown in, views first.
+const uint8_t MENU_ORDER[MI_COUNT] = {MI_NOTES, MI_TASKS, MI_TIMER, MI_DRAW, MI_LIGHT, MI_SIZE, MI_REFRESH, MI_INFO, MI_TOUCH, MI_OFF};
+bool isView(uint8_t item) { return item == MI_NOTES || item == MI_TASKS || item == MI_TIMER || item == MI_DRAW; }
+// What's where, chosen by the user (Menu > Edit on the reader, or the page):
+// views on the tab bar, and anything on the menu. Menu itself is always a tab.
+const uint16_t TABS_DEFAULT = 1 << MI_NOTES | 1 << MI_TASKS | 1 << MI_TIMER | 1 << MI_DRAW;
+const uint16_t MENU_DEFAULT = 1 << MI_LIGHT | 1 << MI_SIZE | 1 << MI_REFRESH | 1 << MI_INFO | 1 << MI_TOUCH | 1 << MI_OFF;
+uint16_t tabBits = TABS_DEFAULT;
+uint16_t menuBits = MENU_DEFAULT;
 const char* const SIZE_LABELS[] = {"S", "M", "L", "XL", "Huge"};
 const int16_t NAV_H = 58;
 int lastNavTimerMin = -1;
@@ -230,7 +281,33 @@ struct Light {
 } light;
 
 // Sub-screens of the menu: closing them goes back to where you were.
-bool isMenuScreen(Mode m) { return m == MENU || m == TOUCHTEST || m == LIGHT; }
+bool isMenuScreen(Mode m) { return m == MENU || m == TOUCHTEST || m == LIGHT || m == MENUEDIT; }
+
+// Draw: a stylus (or a finger) leaves ink on the page. The drawing is its own
+// 1-bit layer, the size of the screen (1 = ink), composed over the page when
+// it is drawn, and kept in /sketch.bin.
+uint8_t* sketchBits = nullptr;
+bool sketchLoaded = false;
+bool sketchStale = false;          // changed since it was last written to storage
+unsigned long sketchChangedAt = 0;
+uint32_t sketchRev = 0;            // bumped when the drawing changes, for the page
+enum PenTool : uint8_t { TOOL_PEN, TOOL_ERASER };
+uint8_t penTool = TOOL_PEN;
+const int16_t PEN_R = 2;           // pen: about 5 px wide
+const int16_t ERASER_R = 14;
+// Undo: copies of the drawing taken before each stroke and before Clear.
+const uint8_t UNDO_DEPTH = 8;
+uint8_t* undoBuf[UNDO_DEPTH] = {};
+uint8_t undoCount = 0, undoNext = 0;
+// Contacts on the glass, followed from one controller frame to the next. One of
+// them is the pen; the others (a resting hand, a second finger) leave no ink.
+struct PenTrack {
+    int16_t x, y;
+    bool pen;
+};
+PenTrack penTracks[4];
+uint8_t penTrackCount = 0;
+const int16_t PEN_MATCH_PX = 90;   // farthest a contact moves between two frames and is still the same one
 
 // Bumped on changes made on the reader itself, so the page can catch up.
 uint32_t deviceRev = 0;
@@ -307,6 +384,15 @@ const uint16_t FULL_REFRESH_EVERY = 40;  // fast refreshes before a ghost-cleari
 // every few switches one of them is a full refresh.
 const uint8_t FULL_REFRESH_EVERY_VIEWS = 6;
 uint8_t viewChangesSinceFull = 0;
+// What the panel is showing now, so a redraw can find the rows that changed.
+// A small change is sent as a window: the UC8279 then scans only those rows,
+// which is several times quicker than refreshing the whole panel.
+uint8_t* shownFrame = nullptr;
+bool shownValid = false;
+unsigned long asyncSince = 0;  // a whole-panel refresh is running (for the timing log)
+bool asyncWasFull = false;
+uint32_t windowRefreshes = 0;
+bool inkDirty = false;  // Draw: new ink since the last refresh
 
 unsigned long notesChangedAt = 0;
 bool notesUnsaved = false;
@@ -340,6 +426,8 @@ void startTouchTest();
 void openLight();
 void loadLibrary();
 bool saveCurrentNote();
+void stopTouchTask();
+void handleStatus();
 void openNoteList();
 void setMode(Mode m);
 
@@ -354,6 +442,9 @@ void loadState() {
     style.invert = prefs.getBool("invert", false);
     style.statusBar = prefs.getBool("bar", true);
     style.nav = prefs.getBool("nav", true);
+    style.quick = prefs.getBool("quick", true);
+    tabBits = prefs.getUShort("tabs", TABS_DEFAULT) & TABS_DEFAULT;
+    menuBits = prefs.getUShort("menu", MENU_DEFAULT) & ((1 << MI_COUNT) - 1);
     tzOffsetMin = prefs.getShort("tz", 0);
     clock24 = prefs.getBool("clock24", false);
     notes = prefs.getString("notes", "");
@@ -372,6 +463,7 @@ void loadState() {
     loadLibrary();
     parseTodos(tj);
     if (savedMode == TODO) mode = TODO;
+    else if (savedMode == SKETCH) mode = SKETCH;  // setup() leaves it if there's no touchscreen
     else if (notes.length() > 0) mode = NOTES;
     else if (todoCount > 0) mode = TODO;
     else mode = WAITING;
@@ -385,11 +477,19 @@ void saveStyle() {
     prefs.putBool("invert", style.invert);
     prefs.putBool("bar", style.statusBar);
     prefs.putBool("nav", style.nav);
+    prefs.putBool("quick", style.quick);
+    prefs.end();
+}
+
+void saveLayout() {
+    prefs.begin("x4term", false);
+    prefs.putUShort("tabs", tabBits);
+    prefs.putUShort("menu", menuBits);
     prefs.end();
 }
 
 void saveMode() {
-    if (mode != NOTES && mode != TODO) return;
+    if (mode != NOTES && mode != TODO && mode != SKETCH) return;
     prefs.begin("x4term", false);
     prefs.putUChar("mode", mode);
     prefs.end();
@@ -778,6 +878,12 @@ bool noteBarVisible() {
 }
 int16_t contentTop() { return (barVisible() ? BAR_H + 14 : MARGIN_Y) + (noteBarVisible() ? NOTE_BAR_H : 0); }
 int16_t contentBottom() { return navVisible() ? H - NAV_H - 12 : H - MARGIN_Y; }
+// Draw: its tool bar sits under the clock, and the paper runs from there to the
+// tab bar, edge to edge.
+const int16_t PEN_BAR_H = 50;
+int16_t penBarTop() { return barVisible() ? BAR_H + 4 : 6; }
+int16_t sketchTop() { return penBarTop() + PEN_BAR_H + 4; }
+int16_t sketchBottom() { return navVisible() ? H - NAV_H : H; }
 
 // Thick line for accents: `t` pixels wide, stepping sideways.
 void markLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t t, uint16_t color) {
@@ -1432,66 +1538,251 @@ void drawTimer() {
 }
 
 // Menu items: the views are only listed when the tab bar is hidden.
+// Items this reader has: Light needs a frontlight, Draw and Touch test a touchscreen.
+bool itemAvailable(uint8_t item) {
+    if (item == MI_LIGHT) return frontlight.present();
+    if (item == MI_DRAW || item == MI_TOUCH) return touchPresent;
+    return item < MI_COUNT;
+}
+
+bool onTabBar(uint8_t item) { return isView(item) && (tabBits >> item & 1) && itemAvailable(item); }
+
+// What the menu shows, in order: the items chosen for it, plus the tab bar's
+// views when the tab bar is hidden, so nothing gets lost.
 uint8_t menuItems(uint8_t* out) {
     uint8_t n = 0;
-    if (!navVisible()) {
-        out[n++] = MI_NOTES;
-        out[n++] = MI_TASKS;
-        out[n++] = MI_TIMER;
+    for (uint8_t item : MENU_ORDER) {
+        if (!itemAvailable(item)) continue;
+        const bool fromTabs = !navVisible() && onTabBar(item);
+        if ((menuBits >> item & 1) || fromTabs) out[n++] = item;
     }
-    if (frontlight.present()) out[n++] = MI_LIGHT;
-    out[n++] = MI_SIZE;
-    out[n++] = MI_REFRESH;
-    out[n++] = MI_INFO;
-    out[n++] = MI_TOUCH;
-    out[n++] = MI_OFF;
     return n;
 }
 
-void drawMenu() {
-    canvas.setTextColor(ink());
-    const int16_t top = contentTop();
-    setFontBoth(&FreeSans18pt7b, 1);
-    canvas.setCursor(MARGIN_X, top + 30);
-    canvas.print("Menu");
-    setFontBoth(&FreeSans9pt7b, 1);
-    drawRight(navVisible() ? "Tap Menu again to close" : "Home key to close", W - MARGIN_X, top + 28);
-    uint8_t items[9];
-    const uint8_t count = menuItems(items);
-    const int16_t listTop = top + 46;
-    const int16_t rowH = min<int>(58, (contentBottom() + 8 - listTop) / count);
-    setFontBoth(&FreeSans18pt7b, 1);
-    const int16_t capH = FreeSans18pt7b.glyph['A' - FreeSans18pt7b.first].height;
-    for (uint8_t i = 0; i < count; i++) {
-        const uint8_t item = items[i];
-        int16_t y = listTop + i * rowH;
-        if (i) canvas.drawFastHLine(MARGIN_X, y, W - 2 * MARGIN_X, ink());
-        const int16_t baseline = y + (rowH + capH) / 2;
-        canvas.setCursor(MARGIN_X + 8, baseline);
-        canvas.print(MENU_LABELS[item]);
-        int16_t cx = W - MARGIN_X - 14, cy = y + rowH / 2;
-        if (item == MI_LIGHT) {
-            setFontBoth(&FreeSans12pt7b, 1);
-            drawRight(light.on ? String(light.brightness) + "%" : String("Off"), W - MARGIN_X - 34, baseline - 2);
-            setFontBoth(&FreeSans18pt7b, 1);
-        }
-        if (item == MI_SIZE) {
-            // Current size, then the next one it will switch to.
-            setFontBoth(&FreeSans12pt7b, 1);
-            drawRight(String(SIZE_LABELS[style.size]) + "  >  " + SIZE_LABELS[(style.size + 1) % SIZE_COUNT],
-                      W - MARGIN_X - 4, baseline - 2);
-            setFontBoth(&FreeSans18pt7b, 1);
-        } else {
-            for (int8_t d = 0; d < 2; d++) {
-                canvas.drawLine(cx - 6 + d, cy - 9, cx + 2 + d, cy, ink());
-                canvas.drawLine(cx + 2 + d, cy, cx - 6 + d, cy + 9, ink());
-            }
-        }
-        addHit(0, y, W, rowH, HIT_MENU, item);
+// Somewhere a view can be reached from: the tab bar, the menu, or both.
+bool viewReachable(uint8_t item) { return itemAvailable(item) && ((tabBits | menuBits) >> item & 1); }
+
+// ---- Icons for the menu, drawn with lines and circles, about 44 px across ----
+
+// A line with round ends, `r` pixels either side of its middle.
+void thickLine(float x0, float y0, float x1, float y1, int16_t r, uint16_t c) {
+    const float len = sqrtf((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+    const int n = max(1, (int)len);
+    for (int i = 0; i <= n; i++)
+        canvas.fillCircle((int16_t)lroundf(x0 + (x1 - x0) * i / n), (int16_t)lroundf(y0 + (y1 - y0) * i / n), r, c);
+}
+
+// An arc from angle a0 to a1 (degrees, 0 = right, 90 = down).
+void thickArc(int16_t cx, int16_t cy, float rad, float a0, float a1, int16_t r, uint16_t c) {
+    const int steps = max(8, (int)(fabsf(a1 - a0) * rad / 40));
+    for (int i = 0; i <= steps; i++) {
+        const float a = (a0 + (a1 - a0) * i / steps) * (float)M_PI / 180;
+        canvas.fillCircle((int16_t)lroundf(cx + rad * cosf(a)), (int16_t)lroundf(cy + rad * sinf(a)), r, c);
     }
 }
 
-// The tab bar: Notes, Tasks, Timer, Menu, plus up/down arrows when there's more to see.
+void drawMenuIcon(uint8_t item, int16_t cx, int16_t cy) {
+    const uint16_t c = ink();
+    switch (item) {
+        case MI_NOTES:  // a page with lines on it
+            canvas.drawRoundRect(cx - 16, cy - 21, 32, 42, 4, c);
+            canvas.drawRoundRect(cx - 15, cy - 20, 30, 40, 3, c);
+            for (int8_t i = 0; i < 3; i++) thickLine(cx - 8, cy - 9 + i * 8, i == 2 ? cx + 2 : cx + 8, cy - 9 + i * 8, 1, c);
+            break;
+        case MI_TASKS:  // a ticked box
+            canvas.drawRoundRect(cx - 18, cy - 18, 36, 36, 6, c);
+            canvas.drawRoundRect(cx - 17, cy - 17, 34, 34, 5, c);
+            thickLine(cx - 9, cy + 1, cx - 3, cy + 8, 2, c);
+            thickLine(cx - 3, cy + 8, cx + 10, cy - 8, 2, c);
+            break;
+        case MI_TIMER:  // a stopwatch
+            thickArc(cx, cy + 3, 18, 0, 360, 1, c);
+            canvas.fillRect(cx - 5, cy - 22, 10, 4, c);
+            thickLine(cx, cy - 19, cx, cy - 16, 1, c);
+            thickLine(cx, cy + 3, cx, cy - 8, 1, c);
+            thickLine(cx, cy + 3, cx + 8, cy + 8, 1, c);
+            break;
+        case MI_DRAW:  // a pencil
+            thickLine(cx - 6, cy + 6, cx + 13, cy - 13, 5, c);
+            thickLine(cx + 3, cy - 10, cx + 10, cy - 3, 1, paper());  // where the eraser meets the body
+            canvas.fillTriangle(cx - 11, cy + 2, cx - 2, cy + 11, cx - 17, cy + 17, c);
+            break;
+        case MI_LIGHT:  // a sun
+            canvas.fillCircle(cx, cy, 8, c);
+            for (int a = 0; a < 360; a += 45) {
+                const float r = a * (float)M_PI / 180;
+                thickLine(cx + 13 * cosf(r), cy + 13 * sinf(r), cx + 19 * cosf(r), cy + 19 * sinf(r), 1, c);
+            }
+            break;
+        case MI_SIZE: {  // "Aa"
+            setFontBoth(&FreeSans18pt7b, 1);
+            const int16_t wA = textWidth("A");
+            setFontBoth(&FreeSans12pt7b, 1);
+            const int16_t wa = textWidth("a");
+            const int16_t x = cx - (wA + wa + 2) / 2;
+            canvas.setTextColor(c);
+            setFontBoth(&FreeSans18pt7b, 1);
+            canvas.setCursor(x, cy + 12);
+            canvas.print("A");
+            setFontBoth(&FreeSans12pt7b, 1);
+            canvas.setCursor(x + wA + 2, cy + 12);
+            canvas.print("a");
+            break;
+        }
+        case MI_REFRESH: {  // a circular arrow
+            const float end = 320, rad = 16;
+            thickArc(cx, cy, rad, 30, end, 1, c);
+            const float a = end * (float)M_PI / 180;
+            const float ex = cx + rad * cosf(a), ey = cy + rad * sinf(a);
+            const float tx = -sinf(a), ty = cosf(a), nx = cosf(a), ny = sinf(a);
+            canvas.fillTriangle(ex + 8 * tx, ey + 8 * ty, ex + 7 * nx, ey + 7 * ny, ex - 7 * nx, ey - 7 * ny, c);
+            break;
+        }
+        case MI_INFO:  // Wi-Fi
+            for (int8_t k = 1; k <= 3; k++) thickArc(cx, cy + 14, 8 * k, 225, 315, 1, c);
+            canvas.fillCircle(cx, cy + 14, 3, c);
+            break;
+        case MI_TOUCH:  // a target
+            thickArc(cx, cy, 13, 0, 360, 1, c);
+            thickLine(cx - 21, cy, cx - 8, cy, 1, c);
+            thickLine(cx + 8, cy, cx + 21, cy, 1, c);
+            thickLine(cx, cy - 21, cx, cy - 8, 1, c);
+            thickLine(cx, cy + 8, cx, cy + 21, 1, c);
+            canvas.fillCircle(cx, cy, 3, c);
+            break;
+        case MI_OFF:  // the power symbol
+            thickArc(cx, cy + 2, 17, -50, 230, 1, c);
+            thickLine(cx, cy - 21, cx, cy - 2, 1, c);
+            break;
+    }
+}
+
+// The line under a tile's name: what it's set to now, where that helps.
+String menuValue(uint8_t item) {
+    switch (item) {
+        case MI_LIGHT: return light.on ? String(light.brightness) + "%" : String("Off");
+        case MI_SIZE: return SIZE_LABELS[style.size];
+        case MI_INFO: return WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : String("Not connected");
+        case MI_TASKS: {
+            uint8_t open = 0;
+            for (uint8_t i = 0; i < todoCount; i++)
+                if (!todos[i].done) open++;
+            return todoCount ? String(open) + " left" : String("");
+        }
+        case MI_TIMER:
+            if (timer.active && !timer.finished) return String((timerRemainingMs() + 59999) / 60000) + " min left";
+            return "";
+        default: return "";
+    }
+}
+
+// The menu: a grid of tiles, each an icon and a name. Edit chooses what's here
+// and what's on the tab bar.
+void drawMenu() {
+    canvas.setTextColor(ink());
+    const int16_t top = contentTop() - 4;
+    setFontBoth(&FreeSans12pt7b, 1);
+    canvas.setCursor(MARGIN_X, top + 26);
+    canvas.print("Menu");
+    if (!navVisible()) {
+        setFontBoth(&FreeSans9pt7b, 1);
+        canvas.setCursor(MARGIN_X + textWidth("Menu") + 60, top + 25);
+        canvas.print("Home key to close");
+    }
+    if (touchPresent) drawButton(W - MARGIN_X - 96, top + 2, 96, 34, "Edit", &FreeSans12pt7b, false, HIT_MENU_EDIT);
+
+    uint8_t items[MI_COUNT];
+    const uint8_t count = menuItems(items);
+    const int16_t gridTop = top + 48, gridBottom = contentBottom(), gap = 14;
+    if (!count) {
+        setFontBoth(&FreeSans12pt7b, 1);
+        drawCentered("Nothing here yet.", (gridTop + gridBottom) / 2 - 10);
+        setFontBoth(&FreeSans9pt7b, 1);
+        drawCentered("Tap Edit to choose what goes in the menu.", (gridTop + gridBottom) / 2 + 20);
+        return;
+    }
+    const uint8_t cols = count <= 3 ? count : count <= 6 ? 3 : count <= 8 ? 4 : 5;
+    const uint8_t rows = (count + cols - 1) / cols;
+    const int16_t tw = (W - 2 * MARGIN_X - (cols - 1) * gap) / cols;
+    const int16_t th = min<int>(150, (gridBottom - gridTop - (rows - 1) * gap) / rows);
+    for (uint8_t i = 0; i < count; i++) {
+        const uint8_t item = items[i];
+        const int16_t x = MARGIN_X + (i % cols) * (tw + gap), y = gridTop + (i / cols) * (th + gap);
+        canvas.drawRoundRect(x, y, tw, th, 14, ink());
+        canvas.drawRoundRect(x + 1, y + 1, tw - 2, th - 2, 13, ink());
+        drawMenuIcon(item, x + tw / 2, y + th * 36 / 100);
+        canvas.setTextColor(ink());
+        setFontBoth(&FreeSans12pt7b, 1);
+        const char* label = MENU_LABELS[item];
+        canvas.setCursor(x + (tw - textWidth(label)) / 2, y + th * 72 / 100);
+        canvas.print(label);
+        const String value = menuValue(item);
+        if (value.length()) {
+            setFontBoth(&FreeSans9pt7b, 1);
+            canvas.setCursor(x + (tw - textWidth(value)) / 2, y + th * 89 / 100);
+            canvas.print(value);
+        }
+        addHit(x, y, tw, th, HIT_MENU, item);
+    }
+}
+
+// A name in a pill: filled when it's switched on. Smaller type if the name is long.
+void drawChip(int16_t x, int16_t y, int16_t w, int16_t h, const char* label, bool on, uint8_t kind, uint16_t arg) {
+    if (on) {
+        canvas.fillRoundRect(x, y, w, h, h / 2, ink());
+    } else {
+        canvas.drawRoundRect(x, y, w, h, h / 2, ink());
+        canvas.drawRoundRect(x + 1, y + 1, w - 2, h - 2, h / 2 - 1, ink());
+    }
+    setFontBoth(&FreeSans12pt7b, 1);
+    if (textWidth(label) > w - 20) setFontBoth(&FreeSans9pt7b, 1);
+    canvas.setTextColor(on ? paper() : ink());
+    canvas.setCursor(x + (w - textWidth(label)) / 2, y + h / 2 + 7);
+    canvas.print(label);
+    canvas.setTextColor(ink());
+    addHit(x, y - 4, w, h + 8, kind, arg);
+}
+
+// Menu > Edit: tap a name to put it on (filled) or take it off.
+void drawMenuEdit() {
+    canvas.setTextColor(ink());
+    const int16_t top = contentTop() - 4;
+    setFontBoth(&FreeSans12pt7b, 1);
+    canvas.setCursor(MARGIN_X, top + 26);
+    canvas.print("Edit menu");
+    setFontBoth(&FreeSans9pt7b, 1);
+    canvas.setCursor(MARGIN_X + textWidth("Edit menu") + 48, top + 25);
+    canvas.print("Tap to add or remove");
+    drawButton(W - MARGIN_X - 96, top + 2, 96, 34, "Done", &FreeSans12pt7b, true, HIT_EDIT_DONE);
+
+    const int16_t chipH = 44, gap = 10, cols = 5;
+    const int16_t chipW = (W - 2 * MARGIN_X - (cols - 1) * gap) / cols;
+    int16_t y = top + 62;
+    setFontBoth(&FreeSans9pt7b, 1);
+    canvas.setCursor(MARGIN_X, y);
+    canvas.print(navVisible() || !touchPresent ? "Tab bar (Menu is always there)" : "Tab bar (hidden: turn it on from the page)");
+    y += 12;
+    uint8_t n = 0;
+    for (uint8_t item : MENU_ORDER) {
+        if (!isView(item) || !itemAvailable(item)) continue;
+        drawChip(MARGIN_X + n * (chipW + gap), y, chipW, chipH, MENU_LABELS[item], tabBits >> item & 1, HIT_EDIT_TAB, item);
+        n++;
+    }
+    y += chipH + 34;
+    setFontBoth(&FreeSans9pt7b, 1);
+    canvas.setCursor(MARGIN_X, y);
+    canvas.print("Menu");
+    y += 12;
+    n = 0;
+    for (uint8_t item : MENU_ORDER) {
+        if (!itemAvailable(item)) continue;
+        const int16_t x = MARGIN_X + (n % cols) * (chipW + gap), cy = y + (n / cols) * (chipH + gap);
+        drawChip(x, cy, chipW, chipH, MENU_LABELS[item], menuBits >> item & 1, HIT_EDIT_MENU, item);
+        n++;
+    }
+}
+
+// The tab bar: the views chosen for it, then Menu, plus up/down arrows when there's more to see.
 void drawNav() {
     const int16_t y0 = H - NAV_H;
     canvas.fillRect(0, y0, W, NAV_H, paper());
@@ -1514,25 +1805,39 @@ void drawNav() {
     }
     const int16_t arrowW = 90;
     const int16_t tabsW = W - (scrollable ? 2 * arrowW : 0);
-    const Mode tabModes[] = {NOTES, TODO, TIMER, MENU};
-    String labels[] = {"Notes", "Tasks", "Timer", "Menu"};
-    if (timer.active && !timer.finished && mode != TIMER) {
-        uint32_t m = (timerRemainingMs() + 59999) / 60000;
-        labels[2] = m >= 60 ? "Timer " + String(m / 60) + "h" + String(m % 60) : "Timer " + String(m) + "m";
-        lastNavTimerMin = (int)m;
+    // Each tab's HIT_NAV arg is the mode it opens.
+    Mode tabModes[MI_COUNT];
+    String labels[MI_COUNT];
+    uint8_t tabs = 0;
+    for (uint8_t item : MENU_ORDER) {
+        if (!onTabBar(item)) continue;
+        tabModes[tabs] = item == MI_NOTES ? NOTES : item == MI_TASKS ? TODO : item == MI_TIMER ? TIMER : SKETCH;
+        labels[tabs] = MENU_LABELS[item];
+        if (item == MI_TIMER && timer.active && !timer.finished && mode != TIMER) {
+            uint32_t m = (timerRemainingMs() + 59999) / 60000;
+            labels[tabs] = m >= 60 ? String(m / 60) + "h" + String(m % 60) + "m" : String(m) + " min";
+            lastNavTimerMin = (int)m;
+        }
+        tabs++;
     }
+    tabModes[tabs] = MENU;
+    labels[tabs++] = "Menu";
     setFontBoth(&FreeSans12pt7b, 1);
     const int16_t capH = FreeSans12pt7b.glyph['A' - FreeSans12pt7b.first].height;
-    for (uint8_t i = 0; i < 4; i++) {
-        const int16_t x = i * tabsW / 4, w = (i + 1) * tabsW / 4 - x;
-        const bool active = mode == tabModes[i] || (i == 3 && mode == LIGHT) || (i == 0 && mode == NOTELIST);
-        if (active) canvas.fillRoundRect(x + 6, y0 + 8, w - 12, NAV_H - 14, 8, ink());
-        else if (i) canvas.drawFastVLine(x, y0 + 14, NAV_H - 26, ink());
+    auto isActive = [](Mode m) { return mode == m || (m == MENU && isMenuScreen(mode)) || (m == NOTES && mode == NOTELIST); };
+    for (uint8_t i = 0; i < tabs; i++) {
+        const int16_t x = i * tabsW / tabs, w = (i + 1) * tabsW / tabs - x;
+        const Mode m = tabModes[i];
+        const bool active = isActive(m);
+        // Tabs are as wide as the bar allows; the dark pill stays a sensible size.
+        const int16_t pw = min<int>(w - 12, max<int>(150, textWidth(labels[i]) + 48));
+        if (active) canvas.fillRoundRect(x + (w - pw) / 2, y0 + 8, pw, NAV_H - 14, 8, ink());
+        else if (i && !isActive(tabModes[i - 1])) canvas.drawFastVLine(x, y0 + 14, NAV_H - 26, ink());
         canvas.setTextColor(active ? paper() : ink());
         canvas.setCursor(x + (w - textWidth(labels[i])) / 2, y0 + 2 + (NAV_H + capH) / 2);
         canvas.print(labels[i]);
         canvas.setTextColor(ink());
-        addHit(x, y0 - 10, w, NAV_H + 10, HIT_NAV, i);
+        addHit(x, y0 - 10, w, NAV_H + 10, HIT_NAV, m);
     }
     if (!scrollable) return;
     for (uint8_t k = 0; k < 2; k++) {
@@ -1628,6 +1933,207 @@ void drawTouchTest() {
     if (dotCount) info += "    Last tap: " + String(dotX[dotCount - 1]) + ", " + String(dotY[dotCount - 1]);
     drawCentered(info, H - MARGIN_Y - 64);
     drawButton((W - 200) / 2, H - MARGIN_Y - 52, 200, 52, "Done", &FreeSans18pt7b, true, HIT_TEST_DONE);
+}
+
+// ============================================================================
+// DRAW
+// ============================================================================
+
+// Stored compressed, since a drawing is mostly blank paper: "SKZ1", then runs
+// until the screen is covered, each a count of blank bytes and a count of inked
+// bytes (2 bytes each, little-endian), followed by the inked bytes. A page of
+// handwriting comes to a few kilobytes, so saving is quick.
+const char* const SKETCH_FILE = "/sketch.bin";
+const char SKETCH_MAGIC[4] = {'S', 'K', 'Z', '1'};
+
+bool readSketchFile(File& f) {
+    uint8_t hdr[4];
+    if (f.read(hdr, 4) != 4 || memcmp(hdr, SKETCH_MAGIC, 4) != 0) return false;
+    uint32_t i = 0;
+    while (i < FRAME_BYTES) {
+        if (f.read(hdr, 4) != 4) return false;
+        const uint32_t blank = hdr[0] | hdr[1] << 8, inked = hdr[2] | hdr[3] << 8;
+        if (!blank && !inked) return false;
+        if (i + blank + inked > FRAME_BYTES) return false;
+        memset(sketchBits + i, 0, blank);
+        i += blank;
+        if (inked && f.read(sketchBits + i, inked) != inked) return false;
+        i += inked;
+    }
+    return true;
+}
+
+void loadSketch() {
+    if (!libraryReady || !LittleFS.exists(SKETCH_FILE)) return;
+    File f = LittleFS.open(SKETCH_FILE, "r");
+    if (!f) return;
+    if (!readSketchFile(f)) memset(sketchBits, 0, FRAME_BYTES);  // damaged: start blank rather than show noise
+    f.close();
+}
+
+bool writeSketchFile(File& f) {
+    if (f.write((const uint8_t*)SKETCH_MAGIC, 4) != 4) return false;
+    uint32_t i = 0;
+    while (i < FRAME_BYTES) {
+        uint32_t z = i;
+        while (z < FRAME_BYTES && !sketchBits[z] && z - i < 0xFFFF) z++;
+        // An inked run carries on over short gaps; four blank bytes in a row end
+        // it, and blanks after its last inked byte go to the next run.
+        uint32_t end = z;  // one past the last inked byte
+        for (uint32_t l = z; l < FRAME_BYTES && l - z < 0xFFFF; l++) {
+            if (sketchBits[l]) end = l + 1;
+            else if (l - end >= 3) break;
+        }
+        const uint32_t blank = z - i, inked = end - z;
+        const uint8_t hdr[4] = {(uint8_t)blank, (uint8_t)(blank >> 8), (uint8_t)inked, (uint8_t)(inked >> 8)};
+        if (f.write(hdr, 4) != 4) return false;
+        if (inked && f.write(sketchBits + z, inked) != inked) return false;
+        i = end;
+    }
+    return true;
+}
+
+// The drawing, ready to use: made the first time it's needed, then filled from storage.
+bool ensureSketch() {
+    if (!sketchBits) {
+        sketchBits = bigBuffer(FRAME_BYTES);
+        if (!sketchBits) return false;
+        memset(sketchBits, 0, FRAME_BYTES);
+    }
+    if (!sketchLoaded) {
+        sketchLoaded = true;
+        loadSketch();
+    }
+    return true;
+}
+
+bool saveSketch() {
+    sketchStale = false;  // a failed write isn't retried until the drawing changes again
+    if (!sketchBits || !libraryReady) return false;
+    const unsigned long t0 = millis();
+    File f = LittleFS.open(SKETCH_FILE, "w");
+    if (!f) return false;
+    const bool ok = writeSketchFile(f);
+    const size_t bytes = f.size();
+    f.close();
+    if (!ok) LittleFS.remove(SKETCH_FILE);
+    Serial.printf("Drawing %s (%u bytes, %lu ms)\n", ok ? "saved" : "could not be saved", (unsigned)bytes, millis() - t0);
+    return ok;
+}
+
+bool sketchEmpty() {
+    if (!sketchBits) return true;
+    for (uint32_t i = 0; i < FRAME_BYTES; i++)
+        if (sketchBits[i]) return false;
+    return true;
+}
+
+void sketchChanged() {
+    sketchStale = true;
+    sketchChangedAt = millis();
+    sketchRev++;
+    deviceRev++;
+    requestRedraw();
+}
+
+// Ink (on) or rub out (off) a round dot on the paper. Nothing lands on the tool
+// bar or the tab bar.
+void inkDisc(int16_t cx, int16_t cy, int16_t r, bool on) {
+    const int16_t top = sketchTop(), bottom = sketchBottom();
+    for (int16_t dy = -r; dy <= r; dy++) {
+        const int16_t y = cy + dy;
+        if (y < top || y >= bottom) continue;
+        const int16_t dx = (int16_t)sqrtf((float)(r * r - dy * dy + r));  // the +r rounds small dots out
+        const int16_t x0 = max<int>(0, cx - dx), x1 = min<int>(W - 1, cx + dx);
+        uint8_t* row = sketchBits + (uint32_t)y * (W / 8);
+        for (int16_t x = x0; x <= x1; x++) {
+            const uint8_t bit = 0x80 >> (x & 7);
+            if (on) row[x >> 3] |= bit;
+            else row[x >> 3] &= ~bit;
+        }
+    }
+}
+
+// A piece of a stroke: dots close enough together to make a smooth line.
+void inkLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t r, bool on) {
+    if (!sketchBits) return;
+    const float dx = x1 - x0, dy = y1 - y0;
+    const float step = max(1.0f, r * 0.5f);
+    const int n = (int)(sqrtf(dx * dx + dy * dy) / step);
+    for (int i = 0; i < n; i++)
+        inkDisc(x0 + (int16_t)lroundf(dx * i / n), y0 + (int16_t)lroundf(dy * i / n), r, on);
+    inkDisc(x1, y1, r, on);
+}
+
+// Undo keeps copies of the drawing from before each stroke and before Clear.
+void pushUndo() {
+    if (!sketchBits) return;
+    uint8_t*& slot = undoBuf[undoNext];
+    if (!slot) slot = bigBuffer(FRAME_BYTES);
+    if (!slot) return;
+    memcpy(slot, sketchBits, FRAME_BYTES);
+    undoNext = (undoNext + 1) % UNDO_DEPTH;
+    if (undoCount < UNDO_DEPTH) undoCount++;
+}
+
+bool undoSketch() {
+    if (!undoCount || !sketchBits) return false;
+    undoNext = (undoNext + UNDO_DEPTH - 1) % UNDO_DEPTH;
+    memcpy(sketchBits, undoBuf[undoNext], FRAME_BYTES);
+    undoCount--;
+    return true;
+}
+
+bool clearSketch() {
+    if (!ensureSketch() || sketchEmpty()) return false;
+    pushUndo();
+    memset(sketchBits, 0, FRAME_BYTES);
+    return true;
+}
+
+// Pen, Eraser, Undo, Clear.
+void drawPenBar() {
+    const int16_t y = penBarTop() + 3, h = PEN_BAR_H - 6, bw = 116, gap = 10;
+    int16_t x = MARGIN_X - 12;
+    drawButton(x, y, bw, h, "Pen", &FreeSans12pt7b, penTool == TOOL_PEN, HIT_PEN_TOOL, TOOL_PEN);
+    x += bw + gap;
+    drawButton(x, y, bw, h, "Eraser", &FreeSans12pt7b, penTool == TOOL_ERASER, HIT_PEN_TOOL, TOOL_ERASER);
+    x += bw + 3 * gap;
+    // Undo looks the same whether or not there's anything to undo, so the bar
+    // never needs redrawing in the middle of a drawing.
+    drawButton(x, y, bw, h, "Undo", &FreeSans12pt7b, false, HIT_PEN_UNDO);
+    x += bw + gap;
+    drawButton(x, y, bw, h, "Clear", &FreeSans12pt7b, false, HIT_PEN_CLEAR);
+    setFontBoth(&FreeSans9pt7b, 1);
+    canvas.setTextColor(ink());
+    drawRight("Stylus or finger", W - MARGIN_X, y + h / 2 + 5);
+    canvas.drawFastHLine(0, sketchTop() - 2, W, ink());
+}
+
+void drawSketch() {
+    if (!sleepingRender) drawPenBar();
+    if (!ensureSketch()) {
+        canvas.setTextColor(ink());
+        setFontBoth(&FreeSans12pt7b, 1);
+        drawCentered("Not enough memory to draw.", (sketchTop() + sketchBottom()) / 2);
+        return;
+    }
+    // Lay the ink over the paper, a byte (8 pixels) at a time.
+    uint8_t* c = canvas.getBuffer();
+    const uint32_t from = (uint32_t)sketchTop() * (W / 8), to = (uint32_t)sketchBottom() * (W / 8);
+    for (uint32_t i = from; i < to; i++) {
+        const uint8_t k = sketchBits[i];
+        if (!k) continue;
+        if (style.invert) c[i] |= k;
+        else c[i] &= ~k;
+    }
+    if (sketchEmpty() && !sleepingRender) {
+        canvas.setTextColor(ink());
+        setFontBoth(&FreeSans12pt7b, 1);
+        drawCentered("Write or draw anywhere below the line.", (sketchTop() + sketchBottom()) / 2 - 8);
+        setFontBoth(&FreeSans9pt7b, 1);
+        drawCentered("A resting hand is ignored once the pen is down.", (sketchTop() + sketchBottom()) / 2 + 24);
+    }
 }
 
 void drawTerminal() {
@@ -1850,10 +2356,18 @@ void render() {
         case TOUCHTEST: drawTouchTest(); break;
         case LIGHT: drawLight(); break;
         case NOTELIST: drawNoteList(); break;
+        case SKETCH: drawSketch(); break;
+        case MENUEDIT: drawMenuEdit(); break;
     }
     if (mode == NOTES) drawNoteBar();
     if (navVisible()) drawNav();
     if (sleepingRender) hitCount = 0;
+}
+
+void rememberShown() {
+    if (!shownFrame) return;
+    memcpy(shownFrame, canvas.getBuffer(), FRAME_BYTES);
+    shownValid = true;
 }
 
 bool pushCanvas(bool full, bool async) {
@@ -1863,20 +2377,105 @@ bool pushCanvas(bool full, bool async) {
     EInkDisplay::RefreshMode m = full ? EInkDisplay::FULL_REFRESH : EInkDisplay::FAST_REFRESH;
     if (async) display.displayBufferAsync(m);
     else display.displayBuffer(m);
+    rememberShown();
     return true;
 }
 
-// Non-blocking: if the panel is still busy with the previous refresh, leave
-// `dirty` set and try again next loop. The newest content always wins, and the
-// web server keeps answering while the panel refreshes.
+// Where the new frame differs from the one on screen: whole rows, and whole
+// bytes (8 pixels) across, as the panel's window wants. False if nothing changed.
+bool findChange(int16_t& x, int16_t& y, int16_t& w, int16_t& h) {
+    const uint8_t* now = canvas.getBuffer();
+    const int16_t rowBytes = W / 8;
+    int16_t top = -1, bottom = -1, left = rowBytes, right = -1;
+    for (int16_t r = 0; r < H; r++) {
+        const uint8_t* a = now + r * rowBytes;
+        const uint8_t* b = shownFrame + r * rowBytes;
+        if (memcmp(a, b, rowBytes) == 0) continue;
+        if (top < 0) top = r;
+        bottom = r;
+        for (int16_t c = 0; c < left; c++)
+            if (a[c] != b[c]) {
+                left = c;
+                break;
+            }
+        for (int16_t c = rowBytes - 1; c > right; c--)
+            if (a[c] != b[c]) {
+                right = c;
+                break;
+            }
+    }
+    if (top < 0) return false;
+    x = left * 8;
+    w = (right - left + 1) * 8;
+    y = top;
+    h = bottom - top + 1;
+    return true;
+}
+
+// Windows are used on the UC8279, whose partial refresh scans only the rows in
+// the window. The other X4 Pro panels haven't been tried with this firmware yet,
+// so they keep the whole-panel refresh.
+bool quickRefreshReady() {
+    if (!style.quick || !shownValid) return false;
+    const char* c = display.getControllerName();
+    return c && strcmp(c, "UC8279") == 0;
+}
+
+// Blocking, but short: a few rows scan quickly, and touch keeps being read on
+// its own task meanwhile.
+bool pushWindow(int16_t x, int16_t y, int16_t w, int16_t h) {
+    uint8_t* fb = display.getFrameBuffer();
+    if (!fb || !canvas.getBuffer()) return false;
+    memcpy(fb, canvas.getBuffer(), display.getBufferSize());
+    const unsigned long t0 = millis();
+    display.displayWindow(x, y, w, h);
+    rememberShown();
+    windowRefreshes++;
+    Serial.printf("Refresh: window %dx%d at %d,%d in %lu ms\n", w, h, x, y, millis() - t0);
+    return true;
+}
+
+// Timing log for whole-panel refreshes, which run in the background.
+void noteRefreshDone() {
+    if (!asyncSince || display.refreshBusy()) return;
+    Serial.printf("Refresh: whole panel, %s, %lu ms\n", asyncWasFull ? "full" : "fast", millis() - asyncSince);
+    asyncSince = 0;
+}
+
+// Non-blocking for whole-panel refreshes: if the panel is still busy with the
+// previous refresh, leave `dirty` set and try again next loop. The newest
+// content always wins, and the web server keeps answering while the panel
+// refreshes. Small changes go out as a window (see quickRefreshReady), and a
+// redraw that changed nothing on screen sends nothing at all.
 void updateDisplay() {
     if (!displayReady || !dirty) return;
     if (display.refreshBusy()) return;
+    noteRefreshDone();
+    // New ink always goes out as a window, however far the strokes reach.
+    const bool inking = mode == SKETCH && inkDirty;
+    inkDirty = false;
     // The timer redraws every second; clear ghosting every few minutes, not every 40 s.
+    // In Draw, never flash in the middle of a drawing: the next view change cleans up.
     const uint16_t fullEvery = mode == TIMER ? 240 : FULL_REFRESH_EVERY;
-    bool full = fullRefreshNeeded || fastCount >= fullEvery;
+    bool full = fullRefreshNeeded || (mode != SKETCH && fastCount >= fullEvery);
     render();
+    if (!full && shownValid) {
+        int16_t x, y, w, h;
+        if (!findChange(x, y, w, h)) {
+            dirty = false;
+            return;
+        }
+        // A running timer stays on the background refresh, so the panel is free between seconds.
+        const bool ticking = mode == TIMER && timer.running;
+        if (quickRefreshReady() && !ticking && (inking || h <= H / 2) && pushWindow(x, y, w, h)) {
+            fastCount++;
+            dirty = false;
+            return;
+        }
+    }
     if (!pushCanvas(full, true)) return;
+    asyncSince = millis();
+    asyncWasFull = full;
     fastCount = full ? 0 : fastCount + 1;
     if (full) viewChangesSinceFull = 0;
     fullRefreshNeeded = false;
@@ -1914,16 +2513,19 @@ void holdPin(int8_t pin, uint8_t level) {
 
 [[noreturn]] void powerOff(const char* note = nullptr) {
     Serial.println("Powering off");
+    stopTouchTask();
     if (notesUnsaved) saveNotes();
     if (noteFileStale) saveCurrentNote();
+    if (sketchStale) saveSketch();
     saveMode();
 
     // Leave the current page on screen with an "off" footer. E-ink keeps the
-    // image with no power, so the to-do list stays readable while it sleeps.
+    // image with no power, so the to-do list (or a drawing) stays readable
+    // while it sleeps.
     if (displayReady) {
         display.waitRefreshComplete();
         if (isMenuScreen(mode)) mode = modeBeforeMenu;
-        if (mode != NOTES && mode != TODO) mode = todoCount ? TODO : NOTES;
+        if (mode != NOTES && mode != TODO && mode != SKETCH) mode = todoCount ? TODO : NOTES;
         scrollBack = 0;
         timer = Timer();  // a sleeping reader can't count down
         sleepingRender = true;
@@ -2264,6 +2866,8 @@ void rebuildTodosJson() {
 
 void setMode(Mode m) {
     if (m == mode) return;
+    if (mode == SKETCH && sketchStale) saveSketch();  // leaving Draw: keep the drawing now
+    penTrackCount = 0;
     scrollBack = 0;
     todoFirst = 0;
     listFirst = 0;
@@ -2339,12 +2943,9 @@ void handleFont() {
 
 // GET /screen.bmp - the exact frame last drawn, as a 1-bit BMP (48 KB), so the
 // page can show a pixel-true preview of the e-ink screen.
-void handleScreen() {
-    const uint8_t* buf = canvas.getBuffer();
-    if (!buf) {
-        server.send(503, "text/plain", "No framebuffer\n");
-        return;
-    }
+// A 1-bit, 800x480 picture as a BMP. `oneIsInk`: a set bit is black (the
+// drawing); otherwise a set bit is white (the canvas).
+void sendBmp(const uint8_t* buf, bool oneIsInk = false) {
     const uint32_t rowBytes = W / 8;  // 100, already a multiple of 4
     const uint32_t imageSize = rowBytes * H;
     const uint32_t offset = 14 + 40 + 8;
@@ -2365,7 +2966,8 @@ void handleScreen() {
     le32(42, 2835);
     le32(46, 2);           // palette entries
     // Palette: index 0 = black, index 1 = white (matches the canvas: 1 = white).
-    hdr[58] = hdr[59] = hdr[60] = 0xFF;
+    if (oneIsInk) hdr[54] = hdr[55] = hdr[56] = 0xFF;
+    else hdr[58] = hdr[59] = hdr[60] = 0xFF;
 
     server.sendHeader("Cache-Control", "no-store");
     server.setContentLength(fileSize);
@@ -2382,6 +2984,33 @@ void handleScreen() {
         }
         server.sendContent((const char*)chunk, n * rowBytes);
     }
+}
+
+void handleScreen() {
+    if (!canvas.getBuffer()) {
+        server.send(503, "text/plain", "No framebuffer\n");
+        return;
+    }
+    sendBmp(canvas.getBuffer());
+}
+
+// GET /sketch.bmp: the drawing on its own (black ink on white), 800x480.
+void handleSketchGet() {
+    if (!ensureSketch()) {
+        server.send(503, "text/plain", "No memory for the drawing\n");
+        return;
+    }
+    sendBmp(sketchBits, true);
+}
+
+// POST /sketch {"clear":true} | {"undo":true} | {"open":true}
+void handleSketchPost() {
+    JsonDocument doc;
+    if (!readJsonBody(doc)) return;
+    if ((doc["clear"] | false) && clearSketch()) sketchChanged();
+    if ((doc["undo"] | false) && undoSketch()) sketchChanged();
+    if ((doc["open"] | false) && touchPresent) goMode(SKETCH);
+    handleStatus();
 }
 
 void handleStatus() {
@@ -2409,6 +3038,13 @@ void handleStatus() {
     doc["invert"] = style.invert;
     doc["statusBar"] = style.statusBar;
     doc["nav"] = style.nav;
+    doc["quick"] = style.quick;
+    JsonArray tabsJ = doc["tabs"].to<JsonArray>();
+    JsonArray menuJ = doc["menu"].to<JsonArray>();
+    for (uint8_t item : MENU_ORDER) {
+        if (isView(item) && (tabBits >> item & 1)) tabsJ.add(MENU_KEYS[item]);
+        if (menuBits >> item & 1) menuJ.add(MENU_KEYS[item]);
+    }
     JsonObject b = doc["battery"].to<JsonObject>();
     b["known"] = batt.known;
     b["pct"] = batt.pct;
@@ -2432,6 +3068,10 @@ void handleStatus() {
     tc["wake"] = touchCfg.wake;
     tc["flipX"] = touchCfg.flipX;
     tc["flipY"] = touchCfg.flipY;
+    tc["dropped"] = touchDropped;
+    JsonObject sk = doc["sketch"].to<JsonObject>();
+    sk["rev"] = sketchRev;
+    sk["empty"] = sketchLoaded ? sketchEmpty() : !(libraryReady && LittleFS.exists(SKETCH_FILE));
     JsonObject lj = doc["light"].to<JsonObject>();
     lj["present"] = frontlight.present();
     lj["on"] = light.on;
@@ -2587,6 +3227,7 @@ void handleView() {
     else if (v == "timer") goMode(TIMER);
     else if (v == "touch") startTouchTest();
     else if (v == "light") openLight();
+    else if (v == "sketch" && touchPresent) goMode(SKETCH);
     sendNoContent();
 }
 
@@ -2612,6 +3253,20 @@ void handleStyle() {
     if (doc["invert"].is<bool>()) style.invert = doc["invert"].as<bool>();
     if (doc["statusBar"].is<bool>()) style.statusBar = doc["statusBar"].as<bool>();
     if (doc["nav"].is<bool>()) style.nav = doc["nav"].as<bool>();
+    if (doc["quick"].is<bool>()) style.quick = doc["quick"].as<bool>();
+    // "tabs" / "menu": the full list of item keys for each (see MENU_KEYS).
+    bool layout = false;
+    for (const char* list : {"tabs", "menu"}) {
+        if (!doc[list].is<JsonArrayConst>()) continue;
+        uint16_t bits = 0;
+        for (JsonVariantConst v : doc[list].as<JsonArrayConst>())
+            for (uint8_t i = 0; i < MI_COUNT; i++)
+                if (v == MENU_KEYS[i]) bits |= 1 << i;
+        if (!strcmp(list, "tabs")) tabBits = bits & TABS_DEFAULT;
+        else menuBits = bits;
+        layout = true;
+    }
+    if (layout) saveLayout();
     styleChanged();
     handleStatus();
 }
@@ -2637,7 +3292,7 @@ void handleRefresh() {
 }
 
 void startTimer(uint32_t seconds, const String& label) {
-    if (mode != TIMER) modeBeforeTimer = (mode == NOTES || mode == TODO) ? mode : NOTES;
+    if (mode != TIMER) modeBeforeTimer = (mode == NOTES || mode == TODO || mode == SKETCH) ? mode : NOTES;
     timer = Timer();
     timer.active = timer.running = true;
     timer.totalMs = seconds * 1000UL;
@@ -2710,7 +3365,7 @@ void handleTimer() {
 // Switch views from the reader. Entering the timer remembers where to go back.
 void goMode(Mode m) {
     Mode from = isMenuScreen(mode) ? modeBeforeMenu : mode;
-    if (m == TIMER && from != TIMER) modeBeforeTimer = (from == NOTES || from == TODO) ? from : NOTES;
+    if (m == TIMER && from != TIMER) modeBeforeTimer = (from == NOTES || from == TODO || from == SKETCH) ? from : NOTES;
     if (m == mode) return;
     setMode(m);
 }
@@ -2791,6 +3446,7 @@ void menuAction(uint8_t item) {
         case MI_NOTES: goMode(NOTES); break;
         case MI_TASKS: goMode(TODO); break;
         case MI_TIMER: goMode(TIMER); break;
+        case MI_DRAW: goMode(SKETCH); break;
         case MI_LIGHT: openLight(); break;
         case MI_SIZE:
             style.size = (style.size + 1) % SIZE_COUNT;
@@ -2803,6 +3459,91 @@ void menuAction(uint8_t item) {
             closeMenu();
             powerOffRequested = true;
             powerOffAt = millis();
+            break;
+    }
+}
+
+// The button under a point of the frame on screen, topmost first.
+const Hit* hitAt(int16_t x, int16_t y) {
+    for (int i = hitCount - 1; i >= 0; i--) {
+        const Hit& h = hits[i];
+        if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) return &h;
+    }
+    return nullptr;
+}
+
+void actOnHit(const Hit& h, int16_t x) {
+    switch (h.kind) {
+        case HIT_TODO: toggleTodo(h.arg); break;
+        case HIT_TIMER_TOGGLE: pauseResumeTimer(); break;
+        case HIT_TIMER_ADD: addToTimer(60000); break;
+        case HIT_TIMER_CANCEL: cancelTimer(); break;
+        case HIT_TIMER_PRESET: startTimer(h.arg * 60UL, ""); break;
+        case HIT_TIMER_AGAIN: {
+            uint32_t secs = timer.totalMs / 1000;
+            String label = timer.label;
+            startTimer(max<uint32_t>(1, secs), label);
+            break;
+        }
+        case HIT_MENU: menuAction(h.arg); break;
+        case HIT_NAV:  // arg: the mode the tab opens
+            if (h.arg == MENU) {
+                if (mode == MENU) closeMenu();
+                else openMenu();  // from Light or Edit, goes back up to the menu
+            } else if (h.arg == NOTES && mode == NOTES && libraryReady && libraryCount > 0) {
+                openNoteList();  // Notes again is a shortcut for "All notes"
+            } else {
+                goMode((Mode)h.arg);
+            }
+            break;
+        case HIT_MENU_EDIT: setMode(MENUEDIT); break;
+        case HIT_EDIT_DONE: setMode(MENU); break;
+        case HIT_EDIT_TAB:
+        case HIT_EDIT_MENU:
+            if (h.kind == HIT_EDIT_TAB) tabBits ^= 1 << h.arg;
+            else menuBits ^= 1 << h.arg;
+            saveLayout();
+            requestRedraw();
+            break;
+        case HIT_SCROLL: scrollBy(h.arg == 0 ? -1 : 1); break;
+        case HIT_NOTE_LIST: openNoteList(); break;
+        case HIT_NOTE_SAVE:
+            if (saveCurrentNote()) requestRedraw();
+            break;
+        case HIT_NOTE_NEW:
+            if (startNewNote()) {
+                if (mode == NOTES) requestViewRedraw();
+                else setMode(NOTES);
+            }
+            break;
+        case HIT_NOTE_OPEN:
+            if (openNote(h.arg)) setMode(NOTES);
+            break;
+        case HIT_LIGHT_TOGGLE: setLight(!light.on, -1, -1); break;
+        case HIT_LIGHT_DOWN: setLight(true, light.on ? brightnessStep(light.brightness, -1) : light.brightness, -1); break;
+        case HIT_LIGHT_UP: setLight(true, light.on ? brightnessStep(light.brightness, 1) : light.brightness, -1); break;
+        case HIT_WARM_DOWN: setLight(light.on, -1, light.warmth >= 10 ? light.warmth - 10 : 0); break;
+        case HIT_WARM_UP: setLight(light.on, -1, min(100, light.warmth + 10)); break;
+        case HIT_LIGHT_BAR:
+        case HIT_WARM_BAR: {
+            // Tap position on the bar sets the value directly.
+            const int16_t tx = h.x + 14 + 4, tw = h.w - 28 - 8;
+            int v = constrain((int)((int32_t)(x - tx) * 100 / tw), 0, 100);
+            if (h.kind == HIT_LIGHT_BAR) setLight(true, max(1, v), -1);
+            else setLight(light.on, -1, v);
+            break;
+        }
+        case HIT_PEN_TOOL:
+            if (penTool != h.arg) {
+                penTool = h.arg;
+                requestRedraw();
+            }
+            break;
+        case HIT_PEN_UNDO:
+            if (undoSketch()) sketchChanged();
+            break;
+        case HIT_PEN_CLEAR:
+            if (clearSketch()) sketchChanged();
             break;
     }
 }
@@ -2824,8 +3565,6 @@ void onTap(float nx, float ny) {
         }
         if (touchTestPhase == 0) {
             // One tap on the top-left target tells us how the digitizer is mounted.
-            int16_t rx, ry;
-            toScreen(nx, ny, rx, ry, false);
             touchCfg.flipX = rx > W / 2;
             touchCfg.flipY = ry > H / 2;
             saveTouch();
@@ -2846,64 +3585,31 @@ void onTap(float nx, float ny) {
         return;
     }
     toScreen(nx, ny, x, y);
-    for (int i = hitCount - 1; i >= 0; i--) {
-        const Hit& h = hits[i];
-        if (x < h.x || x >= h.x + h.w || y < h.y || y >= h.y + h.h) continue;
-        deviceRev++;
-        switch (h.kind) {
-            case HIT_TODO: toggleTodo(h.arg); break;
-            case HIT_TIMER_TOGGLE: pauseResumeTimer(); break;
-            case HIT_TIMER_ADD: addToTimer(60000); break;
-            case HIT_TIMER_CANCEL: cancelTimer(); break;
-            case HIT_TIMER_PRESET: startTimer(h.arg * 60UL, ""); break;
-            case HIT_TIMER_AGAIN: {
-                uint32_t secs = timer.totalMs / 1000;
-                String label = timer.label;
-                startTimer(max<uint32_t>(1, secs), label);
-                break;
-            }
-            case HIT_MENU: menuAction(h.arg); break;
-            case HIT_NAV:
-                if (h.arg == 3) {
-                    if (mode == MENU) closeMenu();
-                    else openMenu();  // from Light, goes back up to the menu
-                } else if (h.arg == 0 && mode == NOTES && libraryReady && libraryCount > 0) {
-                    openNoteList();  // Notes again is a shortcut for "All notes"
-                } else {
-                    goMode(h.arg == 0 ? NOTES : h.arg == 1 ? TODO : TIMER);
-                }
-                break;
-            case HIT_SCROLL: scrollBy(h.arg == 0 ? -1 : 1); break;
-            case HIT_NOTE_LIST: openNoteList(); break;
-            case HIT_NOTE_SAVE:
-                if (saveCurrentNote()) requestRedraw();
-                break;
-            case HIT_NOTE_NEW:
-                if (startNewNote()) {
-                    if (mode == NOTES) requestViewRedraw();
-                    else setMode(NOTES);
-                }
-                break;
-            case HIT_NOTE_OPEN:
-                if (openNote(h.arg)) setMode(NOTES);
-                break;
-            case HIT_LIGHT_TOGGLE: setLight(!light.on, -1, -1); break;
-            case HIT_LIGHT_DOWN: setLight(true, light.on ? brightnessStep(light.brightness, -1) : light.brightness, -1); break;
-            case HIT_LIGHT_UP: setLight(true, light.on ? brightnessStep(light.brightness, 1) : light.brightness, -1); break;
-            case HIT_WARM_DOWN: setLight(light.on, -1, light.warmth >= 10 ? light.warmth - 10 : 0); break;
-            case HIT_WARM_UP: setLight(light.on, -1, min(100, light.warmth + 10)); break;
-            case HIT_LIGHT_BAR:
-            case HIT_WARM_BAR: {
-                // Tap position on the bar sets the value directly.
-                const int16_t tx = h.x + 14 + 4, tw = h.w - 28 - 8;
-                int v = constrain((int)((int32_t)(x - tx) * 100 / tw), 0, 100);
-                if (h.kind == HIT_LIGHT_BAR) setLight(true, max(1, v), -1);
-                else setLight(light.on, -1, v);
-                break;
-            }
-        }
-        return;
-    }
+    const Hit* h = hitAt(x, y);
+    if (!h) return;
+    const Hit hit = *h;  // acting can redraw, which rebuilds the list
+    deviceRev++;
+    actOnHit(hit, x);
+}
+
+// The tab bar and its arrows act the moment a finger lands, and so does every
+// button on Menu and Light, where a swipe means nothing. Everything else waits
+// for the finger to lift, so a swipe that starts on a task stays a swipe.
+bool actsOnPress(const Hit& h) {
+    return h.kind == HIT_NAV || h.kind == HIT_SCROLL || mode == MENU || mode == LIGHT || mode == MENUEDIT;
+}
+
+// Touch-down. True when it pressed a button, so the lift that follows is ignored.
+bool onPress(float nx, float ny) {
+    if (mode == TOUCHTEST || mode == SKETCH) return false;
+    int16_t x, y;
+    toScreen(nx, ny, x, y);
+    const Hit* h = hitAt(x, y);
+    if (!h || !actsOnPress(*h)) return false;
+    const Hit hit = *h;
+    deviceRev++;
+    actOnHit(hit, x);
+    return true;
 }
 
 void onSwipe(float sx, float sy, float ex, float ey) {
@@ -2911,16 +3617,22 @@ void onSwipe(float sx, float sy, float ex, float ey) {
     toScreen(sx, sy, x0, y0);
     toScreen(ex, ey, x1, y1);
     const int dx = x1 - x0, dy = y1 - y0;
-    if (mode == MENU || mode == LIGHT) return;
+    if (mode == MENU || mode == LIGHT || mode == MENUEDIT || mode == SKETCH) return;
     if (mode == TOUCHTEST) {
         if (touchTestPhase == 1) closeMenu();
         return;
     }
     deviceRev++;
     if (abs(dx) > abs(dy)) {
-        // Left/right: cycle the reader's views. Finger moving left = next.
-        Mode cycle[4] = {NOTES, TODO, TIMER, ANSWER};
-        const int n = answer.length() ? 4 : 3;
+        // Left/right: cycle the reader's views (those on the tab bar or in the
+        // menu, plus an answer if there is one). Finger moving left = next.
+        Mode cycle[4];
+        int n = 0;
+        if (viewReachable(MI_NOTES)) cycle[n++] = NOTES;
+        if (viewReachable(MI_TASKS)) cycle[n++] = TODO;
+        if (viewReachable(MI_TIMER)) cycle[n++] = TIMER;
+        if (answer.length()) cycle[n++] = ANSWER;
+        if (!n) return;
         int idx = -1;
         for (int i = 0; i < n; i++)
             if (cycle[i] == mode) idx = i;
@@ -2938,33 +3650,323 @@ void onSwipe(float sx, float sy, float ex, float ey) {
     scrollBy(dy < 0 ? 1 : -1);
 }
 
-void handleTouch() {
-    if (!touchPresent) return;
+// ---- Draw: following the pen ----
+
+bool penIsDown() {
+    for (uint8_t i = 0; i < penTrackCount; i++)
+        if (penTracks[i].pen) return true;
+    return false;
+}
+
+void penInk(int16_t x0, int16_t y0, int16_t x1, int16_t y1) {
+    const bool pen = penTool == TOOL_PEN;
+    inkLine(x0, y0, x1, y1, pen ? PEN_R : ERASER_R, pen);
+    inkDirty = true;
+    requestRedraw();
+}
+
+// One controller frame in Draw: every contact on the glass, in panel units.
+//
+// Contacts are followed from frame to frame by distance (this controller gives
+// no lasting IDs). A contact that lands on the paper while no pen is down
+// becomes the pen; when several land at once, the highest one does, since the
+// pen tip sits above the hand holding it. Contacts already on the glass, or
+// that land while the pen is down, are a resting hand or another finger and
+// leave no ink. A lone contact that lands on the tool bar or the tab bar
+// presses that button straight away.
+void onPenFrame(const TouchEv& ev) {
+    if (mode != SKETCH || !ensureSketch()) {
+        penTrackCount = 0;
+        return;
+    }
+    const uint8_t n = min<uint8_t>(ev.count, 4);
+    int16_t px[4], py[4];
+    for (uint8_t i = 0; i < n; i++) toScreen(ev.x[i], ev.y[i], px[i], py[i]);
+
+    // Pair this frame's contacts with the last frame's, closest pairs first.
+    int8_t from[4] = {-1, -1, -1, -1};
+    bool taken[4] = {false, false, false, false};
+    for (;;) {
+        int32_t best = (int32_t)PEN_MATCH_PX * PEN_MATCH_PX + 1;
+        int8_t bi = -1, bj = -1;
+        for (uint8_t i = 0; i < n; i++) {
+            if (from[i] >= 0) continue;
+            for (uint8_t j = 0; j < penTrackCount; j++) {
+                if (taken[j]) continue;
+                const int32_t dx = px[i] - penTracks[j].x, dy = py[i] - penTracks[j].y;
+                const int32_t d = dx * dx + dy * dy;
+                if (d < best) {
+                    best = d;
+                    bi = i;
+                    bj = j;
+                }
+            }
+        }
+        if (bi < 0) break;
+        from[bi] = bj;
+        taken[bj] = true;
+    }
+
+    PenTrack next[4];
+    uint8_t m = 0;
+    bool penAlive = false;
+    for (uint8_t i = 0; i < n; i++) {
+        if (from[i] < 0) continue;
+        const PenTrack& t = penTracks[from[i]];
+        if (t.pen) {
+            penInk(t.x, t.y, px[i], py[i]);
+            penAlive = true;
+        }
+        next[m++] = {px[i], py[i], t.pen};
+    }
+    for (uint8_t j = 0; j < penTrackCount; j++)
+        if (!taken[j] && penTracks[j].pen) sketchChanged();  // the pen lifted: a stroke is done
+
+    // New contacts, highest on the screen first.
+    uint8_t order[4], arrivals = 0;
+    for (uint8_t i = 0; i < n; i++)
+        if (from[i] < 0) order[arrivals++] = i;
+    for (uint8_t a = 1; a < arrivals; a++)
+        for (uint8_t b = a; b > 0 && py[order[b]] < py[order[b - 1]]; b--) {
+            const uint8_t t = order[b];
+            order[b] = order[b - 1];
+            order[b - 1] = t;
+        }
+    bool pressed = false;
+    for (uint8_t a = 0; a < arrivals; a++) {
+        const uint8_t i = order[a];
+        bool pen = false;
+        if (!penAlive && py[i] >= sketchTop() && py[i] < sketchBottom()) {
+            pen = penAlive = true;
+            pushUndo();
+            penInk(px[i], py[i], px[i], py[i]);
+        } else if (!penAlive && n == 1) {
+            pressed = true;
+        }
+        next[m++] = {px[i], py[i], pen};
+    }
+    memcpy(penTracks, next, sizeof(PenTrack) * m);
+    penTrackCount = m;
+
+    if (pressed) {
+        const Hit* h = hitAt(px[order[0]], py[order[0]]);
+        if (h) {
+            const Hit hit = *h;
+            deviceRev++;
+            actOnHit(hit, px[order[0]]);
+        }
+    }
+}
+
+// ---- Reading the controller ----
+//
+// pollTouch() reads the touch controller and queues what happened. On the
+// reader it runs on its own task every few milliseconds, so taps and strokes
+// keep being read while the main loop draws, serves the page or waits on the
+// panel. Only this task talks to the SDK's InputManager; the main loop only
+// takes events off the queue.
+
+const uint8_t TOUCH_POLL_MS = 4;  // the GT911 reports about every 10 ms
+
+bool pushTouch(const TouchEv& e) {
+    const uint8_t head = touchHead.load(std::memory_order_relaxed);
+    const uint8_t next = (head + 1) % TOUCH_RING;
+    if (next == touchTail.load(std::memory_order_acquire)) {
+        touchDropped = touchDropped + 1;
+        return false;
+    }
+    touchRing[head] = e;
+    touchRing[head].at = millis();
+    touchHead.store(next, std::memory_order_release);
+    return true;
+}
+
+bool popTouch(TouchEv& e) {
+    const uint8_t tail = touchTail.load(std::memory_order_relaxed);
+    if (tail == touchHead.load(std::memory_order_acquire)) return false;
+    e = touchRing[tail];
+    touchTail.store((tail + 1) % TOUCH_RING, std::memory_order_release);
+    return true;
+}
+
+// Same scale as the SDK's own taps: 0..1 across the panel's native frame.
+void normTouch(uint16_t x, uint16_t y, float& nx, float& ny) {
+    const auto& t = BoardConfig::ACTIVE.touch;
+    const float w = t.rawMaxX > t.rawMinX ? t.rawMaxX - t.rawMinX : 1;
+    const float h = t.rawMaxY > t.rawMinY ? t.rawMaxY - t.rawMinY : 1;
+    nx = constrain(x / w, 0.0f, 1.0f);
+    ny = constrain(y / h, 0.0f, 1.0f);
+}
+
+void pollTouch() {
     input.update();
+    static bool wasPen = false, waitLift = false;
+    static uint16_t contactSeq = 0;
+    static uint8_t lastCount = 0;
+    static unsigned long lastStamp = 0;
+
+    const bool pen = penMode.load();
+    if (pen != wasPen) {
+        // Switching between Draw and the rest with a finger still down (the tap
+        // that switched): let that finger go before reading anything new.
+        wasPen = pen;
+        lastCount = 0;
+        lastStamp = 0;
+        if (input.isTouchPressed()) {
+            input.suppressTouchContact();
+            waitLift = true;
+        }
+    }
     if ((long)(millis() - touchIgnoreUntil) < 0) {
         // e.g. the finger that woke the reader is still down
-        if (input.isTouchPressed()) input.suppressTouchContact();
+        if (input.isTouchPressed()) {
+            input.suppressTouchContact();
+            waitLift = true;
+        }
         return;
     }
+
+    TouchEv e{};
     if (input.wasHomeKeyLongPressed()) {
-        // Hold Home: frontlight on/off, from anywhere.
-        if (frontlight.present()) setLight(!light.on, -1, -1);
-        deviceRev++;
-        return;
+        e.kind = EV_HOME_LONG;
+        pushTouch(e);
     }
     if (input.wasHomeKeyTapped()) {
-        if (isMenuScreen(mode)) closeMenu();
-        else openMenu();
-        deviceRev++;
+        e.kind = EV_HOME;
+        pushTouch(e);
+    }
+
+    if (pen) {
+        // Draw: every new controller frame, with all of its contacts. The SDK
+        // keeps the frame whole even when a second contact (a resting hand)
+        // makes it stop reporting taps and drags.
+        const InputManager::TouchSnapshot s = input.getTouchSnapshot();
+        if (waitLift) {
+            if (s.count == 0 && !input.isTouchPressed()) waitLift = false;
+            return;
+        }
+        const unsigned long stamp = s.count ? s.points[0].point.timestamp : 0;
+        if (s.count == lastCount && stamp == lastStamp) return;
+        lastCount = s.count;
+        lastStamp = stamp;
+        e = TouchEv{};
+        e.kind = EV_FRAME;
+        e.count = min<uint8_t>(s.count, 4);
+        for (uint8_t i = 0; i < e.count; i++) normTouch(s.points[i].point.x, s.points[i].point.y, e.x[i], e.y[i]);
+        pushTouch(e);
         return;
     }
-    float sx, sy, ex, ey;
-    if (input.wasSwipe(sx, sy, ex, ey)) {
-        onSwipe(sx, sy, ex, ey);
-        return;
+    waitLift = false;
+
+    float a, b, c, d;
+    if (input.wasTouchPressedAt(a, b)) {
+        if (++contactSeq == 0) contactSeq = 1;
+        e = TouchEv{};
+        e.kind = EV_DOWN;
+        e.contact = contactSeq;
+        e.x[0] = a;
+        e.y[0] = b;
+        pushTouch(e);
     }
-    float nx, ny;
-    if (input.wasTouchTap(nx, ny)) onTap(nx, ny);
+    if (input.wasSwipe(a, b, c, d)) {
+        e = TouchEv{};
+        e.kind = EV_SWIPE;
+        e.contact = contactSeq;
+        e.x[0] = a;
+        e.y[0] = b;
+        e.x[1] = c;
+        e.y[1] = d;
+        pushTouch(e);
+    } else if (input.wasTouchTap(a, b)) {
+        e = TouchEv{};
+        e.kind = EV_TAP;
+        e.contact = contactSeq;
+        e.x[0] = a;
+        e.y[0] = b;
+        pushTouch(e);
+    }
+}
+
+#if __has_include(<freertos/FreeRTOS.h>)
+#define HAVE_TOUCH_TASK 1
+TaskHandle_t touchTask = nullptr;
+std::atomic<bool> touchTaskQuit{false};
+volatile bool touchTaskDone = false;
+
+void touchTaskLoop(void*) {
+    while (!touchTaskQuit.load()) {
+        pollTouch();
+        vTaskDelay(pdMS_TO_TICKS(TOUCH_POLL_MS));
+    }
+    touchTaskDone = true;
+    vTaskDelete(nullptr);
+}
+#else
+#define HAVE_TOUCH_TASK 0  // host test: handleTouch() polls inline
+#endif
+
+bool touchTaskRunning() {
+#if HAVE_TOUCH_TASK
+    return touchTask != nullptr;
+#else
+    return false;
+#endif
+}
+
+void startTouchTask() {
+#if HAVE_TOUCH_TASK
+    if (!touchPresent || touchTask) return;
+    touchTaskQuit = false;
+    touchTaskDone = false;
+    // Core 0, beside Wi-Fi, so it runs alongside the main loop on core 1 rather
+    // than taking turns with it. The I2C bus is shared with the battery gauge
+    // and the clock; the Wire library locks it per transfer.
+    if (xTaskCreatePinnedToCore(touchTaskLoop, "touch", 4096, nullptr, 3, &touchTask, 0) != pdPASS) touchTask = nullptr;
+    Serial.printf("Touch: %s\n", touchTask ? "read on its own task" : "task failed, read from the loop");
+#endif
+}
+
+// Stop the task at a point where it isn't using the I2C bus (before sleep).
+void stopTouchTask() {
+#if HAVE_TOUCH_TASK
+    if (!touchTask) return;
+    touchTaskQuit = true;
+    for (int i = 0; i < 50 && !touchTaskDone; i++) delay(2);
+    touchTask = nullptr;
+#endif
+}
+
+void handleTouch() {
+    if (!touchPresent) return;
+    penMode.store(mode == SKETCH);
+    if (!touchTaskRunning()) pollTouch();
+    TouchEv ev;
+    while (popTouch(ev)) {
+        if (ev.kind != EV_FRAME && millis() - ev.at > TOUCH_STALE_MS) continue;
+        switch (ev.kind) {
+            case EV_HOME_LONG:
+                // Hold Home: frontlight on/off, from anywhere.
+                if (frontlight.present()) setLight(!light.on, -1, -1);
+                deviceRev++;
+                break;
+            case EV_HOME:
+                if (isMenuScreen(mode)) closeMenu();
+                else openMenu();
+                deviceRev++;
+                break;
+            case EV_DOWN:
+                if (onPress(ev.x[0], ev.y[0])) actedContact = ev.contact;
+                break;
+            case EV_SWIPE:
+                if (ev.contact != actedContact) onSwipe(ev.x[0], ev.y[0], ev.x[1], ev.y[1]);
+                break;
+            case EV_TAP:
+                if (ev.contact != actedContact) onTap(ev.x[0], ev.y[0]);
+                break;
+            case EV_FRAME: onPenFrame(ev); break;
+        }
+        penMode.store(mode == SKETCH);
+    }
 }
 
 // POST /light {"on":true,"brightness":40,"warmth":60}  (any subset)
@@ -3145,6 +4147,8 @@ void startServer() {
     server.on("/", HTTP_GET, handleRoot);
     server.on("/favicon.ico", HTTP_GET, handleFavicon);
     server.on("/screen.bmp", HTTP_GET, handleScreen);
+    server.on("/sketch.bmp", HTTP_GET, handleSketchGet);
+    server.on("/sketch", HTTP_POST, handleSketchPost);
     server.on("/jbm.woff2", HTTP_GET, handleFont);
     server.on("/status", HTTP_GET, handleStatus);
     server.on("/frame", HTTP_POST, handleFrame);
@@ -3284,6 +4288,7 @@ void setup() {
     input.begin();
     touchPresent = input.hasTouch();
     Serial.printf("Touch: %s\n", touchPresent ? "GT911 ready" : "not found");
+    if (!touchPresent && mode == SKETCH) mode = NOTES;  // nothing to draw with
     if (touchPresent && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1) {
         Serial.printf("Woke from %s\n", (esp_sleep_get_ext1_wakeup_status() >> BTN_POWER) & 1 ? "power button" : "touch");
     }
@@ -3292,6 +4297,7 @@ void setup() {
     if (freeink::applyXteinkDisplayController()) Serial.println("Panel: UltraChip variant detected");
     display.begin();
     displayReady = display.framebufferReady();
+    shownFrame = bigBuffer(FRAME_BYTES);
     Serial.printf("Display: %s (%s), async=%d, rtc=%d, battery=%d%%%s, woke=%d\n", display.getControllerName(),
                   displayReady ? "ok" : "no framebuffer", (int)display.supportsAsyncRefresh(), (int)rtc.present(),
                   batt.pct, batt.charging ? " charging" : "", (int)wokeFromSleep);
@@ -3322,6 +4328,7 @@ void setup() {
     if (bleEnabled) bleStart();
     requestRedraw(mode == WAITING);
     touchIgnoreUntil = millis() + 400;
+    startTouchTask();
 }
 
 void loop() {
@@ -3346,7 +4353,7 @@ void loop() {
             timer.finished = true;
             timer.remainingMs = 0;
             if (mode != TIMER) {
-                modeBeforeTimer = (mode == NOTES || mode == TODO) ? mode : NOTES;
+                modeBeforeTimer = (mode == NOTES || mode == TODO || mode == SKETCH) ? mode : NOTES;
                 mode = TIMER;
             }
             requestRedraw(true);
@@ -3374,6 +4381,8 @@ void loop() {
     // An open saved note follows the page, on the same pause. If the write
     // fails, stop trying until the note changes again.
     if (noteFileStale && millis() - notesChangedAt > 3000 && !saveCurrentNote()) noteFileStale = false;
+    // The drawing is kept once the pen has been up for a couple of seconds.
+    if (sketchStale && millis() - sketchChangedAt > 2000 && !penIsDown()) saveSketch();
 
     if (millis() - lastWiFiCheck > WIFI_CHECK_INTERVAL) {
         lastWiFiCheck = millis();
@@ -3381,5 +4390,6 @@ void loop() {
     }
 
     updateDisplay();
+    noteRefreshDone();
     delay(2);
 }

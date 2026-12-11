@@ -27,7 +27,8 @@ The reader joins your Wi-Fi and serves a control page at **http://x4pro.local**.
 | **Tasks** | A to-do list you manage from the page, shown on the reader as a checklist. Saved on the reader. |
 | **Timer** | A countdown in big digits with a progress bar. It runs on the reader, so it keeps going after you close the page. |
 | **Frontlight** | Brightness and warm/cool color from the reader (Menu → Light, or hold the Home key) or a slider on the page. Fine steps at the dim end for night reading. |
-| **Touchscreen** | A tab bar along the bottom of the reader (Notes, Tasks, Timer, Menu). Tap tasks to check them off, start a timer with a tap, scroll long answers with the arrows. Switching views uses a fast refresh, so the screen answers a tap right away. No laptop needed. |
+| **Touchscreen** | A tab bar along the bottom of the reader (Notes, Tasks, Timer, Draw, Menu). Tap tasks to check them off, start a timer with a tap, scroll long answers with the arrows. Tabs act the moment your finger lands, and small changes refresh only the rows that changed, so the screen answers a tap quickly. Choose what's on the tab bar and in the menu. No laptop needed. |
+| **Draw** | Write or sketch on the reader with a capacitive stylus or a finger. The ink follows the pen, a resting hand is ignored once the pen is down, and there's an eraser, Undo and Clear. Kept on the reader, and saved as a picture from the page. |
 | **Python** | Write Python in the browser and run it, with auto-indent and indent guides. The code and its output appear on the reader like a terminal, indentation intact. |
 | **Ask Claude or any model** | Answers stream onto the reader, with web search for current info like weather and news. Use Claude directly, or any model through OpenRouter. Your own API key, called from your browser. |
 | **Clock & battery** | A status bar with the date, time and charge. A hardware clock keeps time while the reader is off. |
@@ -53,6 +54,9 @@ The reader joins your Wi-Fi and serves a control page at **http://x4pro.local**.
   <img src="docs/media/screens/notes-save.png" width="260" alt="A grocery note on the reader with Save and New note buttons under the clock">
   <img src="docs/media/screens/notes-saved.png" width="260" alt="The same note after saving: All notes on the left, a tick and Saved, and New note">
   <img src="docs/media/screens/all-notes.png" width="260" alt="All notes: a New note tile and four saved notes drawn as sheets of paper, one marked On the page now">
+</p>
+<p align="center">
+  <img src="docs/media/screens/draw.png" width="520" alt="Draw on the reader: Pen, Eraser, Undo and Clear along the top, and a pen sketch of mountains with a flag on the peak, two birds and the sun">
 </p>
 <p align="center"><sub>Reader screens, rendered from the firmware by the host test. The device shows the same pixels.</sub></p>
 
