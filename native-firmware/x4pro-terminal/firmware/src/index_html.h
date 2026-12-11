@@ -306,6 +306,7 @@ details[open] summary svg{transform:rotate(180deg)}
      <label class="check"><input type="checkbox" id="center">Center text</label>
      <label class="check"><input type="checkbox" id="invert">Invert display</label>
      <label class="check hidden" id="navRow"><input type="checkbox" id="nav">Touch buttons on the reader</label>
+     <label class="check"><input type="checkbox" id="quick">Quick refresh for small changes</label>
     </div>
    </div>
   </details>
@@ -352,12 +353,19 @@ details[open] summary svg{transform:rotate(180deg)}
      <button class="btn danger" id="off2">Turn off</button>
      <button class="btn danger" id="wifi">Reset Wi-Fi</button>
     </div>
-    <p class="note">When it's off, the screen keeps showing your tasks or notes. Press the power button to wake it.</p>
+    <p class="note">When it's off, the screen keeps showing your tasks, notes or drawing. Press the power button to wake it.</p>
     <div id="touchBox" class="hidden">
      <div class="lbl">Touchscreen</div>
      <label class="check"><input type="checkbox" id="twake">Tap the screen to wake</label>
      <div class="btns"><button class="btn" id="ttest">Touch test</button></div>
-     <p class="note">On the reader, use the buttons along the bottom: Notes, Tasks, Timer and Menu, plus arrows when there's more to scroll. Tap a task to check it off. Swiping left, right, up or down and the Home key work as shortcuts. Tap to wake keeps the touch controller on while the reader is off, so it uses more battery.</p>
+     <p class="note">On the reader, use the buttons along the bottom: Notes, Tasks, Timer, Draw and Menu, plus arrows when there's more to scroll. Tap a task to check it off. Swiping left, right, up or down and the Home key work as shortcuts. Tap to wake keeps the touch controller on while the reader is off, so it uses more battery.</p>
+     <div class="lbl">Drawing</div>
+     <div class="btns">
+      <button class="btn" id="dOpen">Draw on the reader</button>
+      <button class="btn" id="dSave">Save as picture</button>
+      <button class="btn danger" id="dClear">Clear drawing</button>
+     </div>
+     <p class="note">Draw works with a capacitive stylus (a soft or mesh tip, or a battery-powered pen made for any touchscreen) or a finger. Put the pen down before you rest your hand. Clear, here or on the reader, can be taken back with Undo on the reader.</p>
     </div>
     <div id="bleBox" class="hidden">
      <div class="lbl">Bluetooth</div>
@@ -513,7 +521,7 @@ $('#clearDone').onclick=()=>{tasks=tasks.filter(t=>!t.d);saveTasks()};
 function paint(s){
  $$('#font button').forEach(b=>b.classList.toggle('on',b.dataset.v===s.font));
  $$('#size button').forEach(b=>b.classList.toggle('on',b.dataset.v===s.size));
- $('#center').checked=!!s.center;$('#invert').checked=!!s.invert;$('#statusBar').checked=s.statusBar!==false;$('#nav').checked=s.nav!==false;
+ $('#center').checked=!!s.center;$('#invert').checked=!!s.invert;$('#statusBar').checked=s.statusBar!==false;$('#nav').checked=s.nav!==false;$('#quick').checked=s.quick!==false;
  $('#navRow').classList.toggle('hidden',!(s.touch&&s.touch.present));
  // The writing area previews the reader's font family.
  [notes,q].forEach(el=>{el.classList.toggle('f-sans',s.font==='sans');el.classList.toggle('f-mono',s.font==='mono')});
@@ -521,7 +529,7 @@ function paint(s){
 async function setStyle(patch){try{const r=await json('/style',patch);showStatus(await r.json());refreshMirror()}catch(e){status('Offline','bad')}}
 $$('#font button').forEach(b=>b.onclick=()=>setStyle({font:b.dataset.v}));
 $$('#size button').forEach(b=>b.onclick=()=>setStyle({size:b.dataset.v}));
-['center','invert','statusBar','nav'].forEach(id=>$('#'+id).onchange=e=>setStyle({[id]:e.target.checked}));
+['center','invert','statusBar','nav','quick'].forEach(id=>$('#'+id).onchange=e=>setStyle({[id]:e.target.checked}));
 
 // ---------- Device ----------
 function confirmBtn(btn,label,action){
@@ -550,10 +558,23 @@ function paintLight(L){
 $('#ble').onchange=e=>json('/ble',{on:e.target.checked}).then(r=>r.json()).then(showStatus).catch(()=>status('Offline','bad'));
 $('#twake').onchange=e=>json('/touch',{wake:e.target.checked}).then(r=>r.json()).then(showStatus).catch(()=>status('Offline','bad'));
 $('#ttest').onclick=()=>json('/touch',{test:true}).then(refreshMirror).catch(()=>status('Offline','bad'));
+// Drawing: open it on the reader, save it as a PNG, or clear it (Undo on the reader brings it back).
+const sketchCmd=o=>json('/sketch',o).then(r=>r.json()).then(s=>{showStatus(s);refreshMirror()}).catch(()=>status('Offline','bad'));
+$('#dOpen').onclick=()=>sketchCmd({open:true});
+$('#dSave').onclick=async()=>{
+ try{
+  const url=URL.createObjectURL(await (await api('/sketch.bmp',{cache:'no-store'})).blob());
+  const img=new Image();await new Promise((ok,bad)=>{img.onload=ok;img.onerror=bad;img.src=url});
+  const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;c.getContext('2d').drawImage(img,0,0);
+  URL.revokeObjectURL(url);
+  c.toBlob(p=>{const a=document.createElement('a');a.href=URL.createObjectURL(p);a.download='x4pro-drawing.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)},'image/png');
+ }catch(e){status('Offline','bad')}
+};
+confirmBtn($('#dClear'),'Clear drawing',()=>sketchCmd({clear:true}));
 confirmBtn($('#off2'),'Turn off',async()=>{try{await api('/power/off',{method:'POST'})}catch(e){}$('#off').classList.remove('hidden')});
 confirmBtn($('#wifi'),'Reset Wi-Fi',async()=>{try{await api('/reset-wifi')}catch(e){}status('Restarting','busy')});
 
-const MODE={notes:'Notes',todo:'Tasks',answer:'Answer',terminal:'Terminal',waiting:'Info',timer:'Timer',menu:'Menu',touchtest:'Touch test',light:'Light'};
+const MODE={notes:'Notes',todo:'Tasks',answer:'Answer',terminal:'Terminal',waiting:'Info',timer:'Timer',menu:'Menu',touchtest:'Touch test',light:'Light',notelist:'All notes',sketch:'Draw'};
 // Changes made by touching the reader: pull them into the page.
 let lastRev=null,lastTodosRev=null;
 async function pullTasks(){

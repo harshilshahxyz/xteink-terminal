@@ -225,8 +225,8 @@ int main() {
     uint8_t sizeBefore = style.size;
     tapHit(HIT_MENU, MI_SIZE); assert(style.size == (sizeBefore + 1) % SIZE_COUNT && mode == MENU);
     style.size = sizeBefore; saveStyle();
-    tapHit(HIT_NAV, 3); assert(mode == ANSWER);           // Menu tab toggles it closed
-    tapHit(HIT_NAV, 3); assert(mode == MENU);
+    tapHit(HIT_NAV, NAV_MENU); assert(mode == ANSWER);           // Menu tab toggles it closed
+    tapHit(HIT_NAV, NAV_MENU); assert(mode == MENU);
     tapHit(HIT_NAV, 1); assert(mode == TODO);             // tabs switch views
     InputManager::home = true; handleTouch(); InputManager::home = true; handleTouch(); assert(mode == TODO);
 
@@ -289,7 +289,7 @@ int main() {
     InputManager::homeLong = true; handleTouch(); assert(light.on && FrontlightManager::duty == light.brightness);
     post(handleLightPost, R"({"on":false})"); assert(!light.on && FrontlightManager::duty == 0);
     post(handleLightPost, R"({"brightness":55})"); assert(light.on && light.brightness == 55 && FrontlightManager::duty == 55);
-    tapHit(HIT_NAV, 3); assert(mode == MENU);                 // Menu tab from Light goes up to the menu
+    tapHit(HIT_NAV, NAV_MENU); assert(mode == MENU);                 // Menu tab from Light goes up to the menu
     dump("23-menu-with-light");
     InputManager::home = true; handleTouch(); assert(mode == TODO);
     int parkedBefore = FrontlightManager::parked;
@@ -489,5 +489,220 @@ int main() {
         LittleFSStub::mounts() = true; loadLibrary(); assert(libraryReady && libraryCount == 11);
     }
 
-    fprintf(stderr, "ALL CHECKS PASSED (refreshes=%d, full=%d)\n", display.refreshes, display.fullRefreshes);
+    // ---- Touch: buttons that act on touch-down, and the event queue ----
+    {
+        post(handleStyle, R"({"nav":true})");
+        post(handleTodosPost, R"([{"t":"Buy coffee beans","d":false},{"t":"Call mom at 6","d":false}])");
+        assert(mode == TODO);
+        auto centerOf = [&](uint8_t kind, int arg, float& nx, float& ny) {
+            render();
+            for (uint8_t i = 0; i < hitCount; i++)
+                if (hits[i].kind == kind && (arg < 0 || hits[i].arg == arg)) {
+                    nx = (hits[i].x + hits[i].w / 2 + 0.5f) / W; ny = (hits[i].y + hits[i].h / 2 + 0.5f) / H;
+                    return;
+                }
+            assert(false);
+        };
+        // A tab acts as the finger lands. The lift is the same touch, so it doesn't toggle the menu shut again.
+        TouchEv e{}; e.kind = EV_DOWN; e.contact = 900;
+        centerOf(HIT_NAV, NAV_MENU, e.x[0], e.y[0]);
+        pushTouch(e); handleTouch(); assert(mode == MENU);
+        e.kind = EV_TAP; pushTouch(e); handleTouch(); assert(mode == MENU);
+        closeMenu(); assert(mode == TODO);
+        // A task waits for the lift, so a swipe can start on it.
+        e = TouchEv{}; e.kind = EV_DOWN; e.contact = 901;
+        centerOf(HIT_TODO, 0, e.x[0], e.y[0]);
+        pushTouch(e); handleTouch(); assert(!todos[0].done);
+        e.kind = EV_TAP; pushTouch(e); handleTouch(); assert(todos[0].done);
+        e.contact = 902; e.kind = EV_DOWN; pushTouch(e); e.kind = EV_SWIPE; e.x[1] = e.x[0] - 0.4f; e.y[1] = e.y[0];
+        pushTouch(e); handleTouch(); assert(todos[0].done && mode == TIMER);  // swiped to the next view, task untouched
+        // A full queue drops the newest events and counts them; it never overwrites ones not read yet.
+        const uint32_t dropped0 = touchDropped;
+        TouchEv idle{}; idle.kind = EV_FRAME;  // a no-contact frame outside Draw does nothing
+        for (int i = 0; i < TOUCH_RING + 5; i++) pushTouch(idle);
+        assert(touchDropped == dropped0 + 6);
+        handleTouch(); TouchEv left; assert(!popTouch(left));
+    }
+
+    // ---- Quick refresh: a small change goes out as a window of the rows that changed ----
+    {
+        EInkDisplay::controller = "UC8279";
+        post(handleStyle, R"({"nav":true,"quick":true,"invert":false})");
+        assert(server.lastBody.indexOf("\"quick\":true") > 0);
+        post(handleTodosPost, R"([{"t":"Buy coffee beans","d":false},{"t":"Call mom at 6","d":false},{"t":"Charge the reader","d":false}])");
+        updateDisplay(); assert(!dirty && shownValid);
+        // Nothing new on screen: no refresh at all.
+        int r0 = display.refreshes; requestRedraw(); updateDisplay(); assert(display.refreshes == r0 && !dirty);
+        // Ticking a task: a window around the rows that changed (the count, and the done task moving
+        // below the open ones), not the whole panel.
+        int w0 = display.windows; tapHit(HIT_TODO, 1); updateDisplay();
+        assert(display.windows == w0 + 1 && display.refreshes == r0 + 1);
+        assert(display.winY >= BAR_H && display.winH <= 160 && display.winX % 8 == 0 && display.winW % 8 == 0);
+        assert(memcmp(shownFrame, canvas.getBuffer(), FRAME_BYTES) == 0);  // the panel now matches the canvas
+        // A new view is most of the screen: the whole panel, in the background.
+        w0 = display.windows; tapHit(HIT_NAV, 0); updateDisplay(); assert(display.windows == w0 && mode == NOTES);
+        // A running timer stays on the background refresh between seconds.
+        tapHit(HIT_NAV, 2); updateDisplay(); tapHit(HIT_TIMER_PRESET, 5); updateDisplay();
+        w0 = display.windows; r0 = display.refreshes;
+        fakeMs += 1000; loop(); assert(display.refreshes == r0 + 1 && display.windows == w0);
+        cancelTimer(); updateDisplay();
+        // The setting turns it off, and other panels don't use it.
+        tapHit(HIT_NAV, 1); updateDisplay();
+        post(handleStyle, R"({"quick":false})"); updateDisplay();
+        assert(server.lastBody.indexOf("\"quick\":false") > 0);
+        style.quick = true; loadState(); assert(!style.quick);  // kept across a restart
+        w0 = display.windows; tapHit(HIT_TODO, 0); updateDisplay(); assert(display.windows == w0);
+        post(handleStyle, R"({"quick":true})"); updateDisplay();
+        EInkDisplay::controller = "SSD1677";
+        tapHit(HIT_TODO, 0); updateDisplay(); assert(display.windows == w0);
+        EInkDisplay::controller = "UC8279";
+    }
+
+    // ---- Draw: ink from a stylus, a resting hand, the tools, and keeping the drawing ----
+    {
+        post(handleStyle, R"({"nav":true,"quick":true,"statusBar":true})");
+        post(handleView, R"({"view":"todo"})"); updateDisplay();
+        LittleFSStub::files().erase("/sketch.bin");
+        tapHit(HIT_NAV, 3); assert(mode == SKETCH);  // the Draw tab
+        handleTouch(); assert(penMode);
+        updateDisplay();
+        dump("30-draw-empty");
+        auto frame = [](std::initializer_list<std::pair<int, int>> pts) { InputManager::contacts(pts); handleTouch(); };
+        auto inkAt = [](int x, int y) { return (sketchBits[y * 100 + x / 8] >> (7 - x % 8)) & 1; };
+        auto press = [&](uint8_t kind, int arg) {
+            render();
+            for (uint8_t i = 0; i < hitCount; i++)
+                if (hits[i].kind == kind && (arg < 0 || hits[i].arg == arg)) {
+                    frame({{hits[i].x + hits[i].w / 2, hits[i].y + hits[i].h / 2}});
+                    frame({});
+                    return;
+                }
+            fprintf(stderr, "no hit for kind %d arg %d (mode %d)\n", kind, arg, mode); assert(false);
+        };
+        assert(sketchEmpty() && sketchTop() > BAR_H + PEN_BAR_H && sketchBottom() == H - NAV_H);
+
+        // A stroke: the pen lands, moves, lifts. Ink fills the gap between frames.
+        frame({{100, 200}}); assert(inkAt(100, 200) && penIsDown() && undoCount == 1);
+        frame({{160, 230}}); frame({{220, 200}});
+        assert(inkAt(130, 215) && inkAt(190, 215) && inkAt(220, 200));
+        frame({}); assert(!penIsDown() && sketchStale);
+        // It reaches the panel as a window around the stroke, with no flash. (This first one also
+        // takes in the hint in the middle of the empty page, which went away.)
+        int w0 = display.windows, f0 = display.fullRefreshes;
+        updateDisplay();
+        assert(display.windows == w0 + 1 && display.fullRefreshes == f0);
+        assert(display.winY >= sketchTop() && display.winX <= 96 && display.winX + display.winW >= 224);
+        // From then on, just the rows the pen went over.
+        frame({{300, 300}}); frame({{340, 320}}); frame({}); updateDisplay();
+        assert(display.windows == w0 + 2 && display.winY >= 300 - PEN_R - 1 && display.winY + display.winH <= 320 + PEN_R + 2);
+        press(HIT_PEN_UNDO, -1); updateDisplay(); assert(!inkAt(320, 310));
+
+        // A resting hand: the pen is down first, then the hand lands below it. Only the pen leaves ink.
+        frame({{300, 250}}); frame({{300, 250}, {360, 400}}); frame({{340, 260}, {362, 402}}); frame({{380, 270}, {365, 405}});
+        assert(inkAt(340, 260) && inkAt(380, 270) && !inkAt(360, 400) && !inkAt(365, 405));
+        // The pen lifts with the hand still down: the hand draws nothing. The pen lands again: a new stroke.
+        frame({{366, 406}}); assert(!penIsDown() && !inkAt(366, 406));
+        frame({{366, 407}, {450, 260}}); assert(penIsDown() && inkAt(450, 260));
+        frame({{367, 407}, {480, 280}}); frame({{367, 407}}); frame({});
+        assert(inkAt(465, 270) && !inkAt(367, 407));
+        // Pen and hand land in the same frame: the higher contact is the pen.
+        frame({{520, 380}, {500, 250}}); assert(inkAt(500, 250) && !inkAt(520, 380)); frame({});
+        // A jump too far for one frame is another contact, not a line across the page.
+        frame({{600, 200}}); frame({{780, 400}}); assert(inkAt(600, 200) && !inkAt(690, 300)); frame({});
+        // Nothing lands on the tool bar or the tab bar.
+        frame({{50, sketchTop() + 3}}); frame({{50, sketchTop() - 20}}); frame({});
+        assert(!inkAt(50, sketchTop() - 20) && !inkAt(50, sketchTop() - 1));
+        dump("31-draw-strokes");
+
+        // Eraser rubs out; Undo puts it back. Clear empties the page, and Undo brings it back too.
+        press(HIT_PEN_TOOL, TOOL_ERASER); assert(penTool == TOOL_ERASER && mode == SKETCH);
+        frame({{160, 230}}); frame({}); assert(!inkAt(160, 230) && inkAt(100, 200));
+        press(HIT_PEN_UNDO, -1); assert(inkAt(160, 230));
+        press(HIT_PEN_TOOL, TOOL_PEN); assert(penTool == TOOL_PEN);
+        press(HIT_PEN_CLEAR, -1); assert(sketchEmpty());
+        press(HIT_PEN_UNDO, -1); assert(!sketchEmpty() && inkAt(100, 200));
+        // Two fingers on the tool bar together press nothing.
+        frame({{50, penBarTop() + 20}, {600, penBarTop() + 20}}); frame({}); assert(penTool == TOOL_PEN);
+
+        // Kept on the reader once the pen has been up a couple of seconds, and back after a restart.
+        // The file is compressed: a few strokes come to well under a kilobyte, not 48 KB.
+        fakeMs += 2500; loop();
+        const std::string& file = LittleFSStub::files()["/sketch.bin"];
+        assert(!sketchStale && file.size() > 8 && file.size() < 1500 && file.compare(0, 4, "SKZ1") == 0);
+        std::vector<uint8_t> drawn(sketchBits, sketchBits + FRAME_BYTES);
+        memset(sketchBits, 0, FRAME_BYTES); sketchLoaded = false; ensureSketch();
+        assert(memcmp(drawn.data(), sketchBits, FRAME_BYTES) == 0);
+        // Round trip of an awkward drawing: every other byte inked, short gaps, long blank runs, the last byte.
+        {
+            std::vector<uint8_t> pattern(FRAME_BYTES, 0);
+            for (uint32_t i = 0; i < 9000; i += 2) pattern[i] = 0xA5;
+            for (uint32_t i = 20000; i < 20300; i++) pattern[i] = (i % 7) ? 0xFF : 0;
+            for (uint32_t i = 30000; i < 30040; i += 5) pattern[i] = 0x81;
+            pattern[FRAME_BYTES - 1] = 0x01;
+            memcpy(sketchBits, pattern.data(), FRAME_BYTES); saveSketch();
+            memset(sketchBits, 0xEE, FRAME_BYTES); sketchLoaded = false; ensureSketch();
+            assert(memcmp(pattern.data(), sketchBits, FRAME_BYTES) == 0);
+            // A damaged file loads as a blank page, not noise.
+            LittleFSStub::files()["/sketch.bin"].resize(40);
+            sketchLoaded = false; ensureSketch(); assert(sketchEmpty());
+            memcpy(sketchBits, drawn.data(), FRAME_BYTES); saveSketch();
+        }
+        mode = NOTES; loadState(); assert(mode == SKETCH);  // Draw is where it starts again
+
+        // The page: status, the drawing as a picture (black ink on white), and Clear/Undo.
+        handleStatus();
+        assert(server.lastBody.indexOf("\"mode\":\"sketch\"") > 0 && server.lastBody.indexOf("\"empty\":false") > 0);
+        handleSketchGet();
+        assert(server.contentLength == 62 + FRAME_BYTES && server.streamed.size() == server.contentLength);
+        assert((uint8_t)server.streamed[54] == 0xFF && (uint8_t)server.streamed[58] == 0);  // 0 = white, 1 = black
+        assert(memcmp(server.streamed.data() + 62 + (479 - 200) * 100, sketchBits + 200 * 100, 100) == 0);
+        { FILE* bf = fopen("out/31b-drawing.bmp", "wb"); fwrite(server.streamed.data(), 1, server.streamed.size(), bf); fclose(bf); }
+        post(handleSketchPost, R"({"clear":true})"); assert(sketchEmpty());
+        post(handleSketchPost, R"({"undo":true})"); assert(!sketchEmpty());
+
+        // Inverted display: white ink on black.
+        post(handleStyle, R"({"invert":true})"); render();
+        assert((canvas.getBuffer()[200 * 100 + 100 / 8] >> (7 - 100 % 8)) & 1);
+        post(handleStyle, R"({"invert":false})"); render();
+        assert(!((canvas.getBuffer()[200 * 100 + 100 / 8] >> (7 - 100 % 8)) & 1));
+
+        // Home opens the menu and comes back to the drawing; the timer comes back to it as well.
+        InputManager::home = true; handleTouch(); assert(mode == MENU && modeBeforeMenu == SKETCH);
+        InputManager::home = true; handleTouch(); assert(mode == SKETCH);
+        goMode(TIMER); startTimer(60, ""); cancelTimer(); assert(mode == SKETCH);
+        handleTouch();  // the loop's next pass: touch reading follows the switch back to Draw
+
+        // Opening Draw with a finger that stays down (it pressed the tab): sliding it onto the paper
+        // draws nothing. Only a new touch draws.
+        press(HIT_NAV, 1); handleTouch(); assert(mode == TODO && !penMode);
+        {
+            float nx = 0, ny = 0; render();
+            for (uint8_t i = 0; i < hitCount; i++)
+                if (hits[i].kind == HIT_NAV && hits[i].arg == 3) { nx = (hits[i].x + hits[i].w / 2 + 0.5f) / W; ny = (hits[i].y + hits[i].h / 2 + 0.5f) / H; }
+            TouchEv e{}; e.kind = EV_DOWN; e.contact = 950; e.x[0] = nx; e.y[0] = ny;
+            pushTouch(e); handleTouch(); assert(mode == SKETCH);
+            const int tx = (int)(nx * W);
+            frame({{tx, (int)(ny * H)}}); frame({{tx, 330}}); frame({{tx + 20, 300}});
+            assert(!inkAt(tx, 330) && !inkAt(tx + 20, 300) && !penIsDown());
+            frame({});
+            frame({{tx, 330}}); assert(inkAt(tx, 330)); frame({});
+            press(HIT_PEN_UNDO, -1); assert(!inkAt(tx, 330));
+        }
+
+        // Leaving by the Notes tab, pressed with the pen: the drawing is written straight away.
+        frame({{140, 210}}); frame({});
+        assert(sketchStale);
+        press(HIT_NAV, 0); assert(mode == NOTES && !sketchStale);
+        handleTouch(); assert(!penMode);
+
+        // With the reader off, the drawing stays on screen.
+        tapHit(HIT_NAV, 3); assert(mode == SKETCH);
+        try { powerOff(); } catch (int) {}
+        assert(mode == SKETCH);
+        dump("32-draw-sleep-screen");
+        sleepingRender = false;
+    }
+
+    fprintf(stderr, "ALL CHECKS PASSED (refreshes=%d, full=%d, windows=%d)\n", display.refreshes, display.fullRefreshes,
+            display.windows);
 }
