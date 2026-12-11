@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the saved-notes pictures in docs/media/screens/ from real firmware
+# Builds the reader pictures in docs/media/screens/ (saved notes, tasks, timer,
+# menu, Draw) from real firmware
 # frames: test/host/stills.cpp drives the firmware through its HTTP handlers
 # and dumps each screen. Needs g++, git and ImageMagick.
 set -euo pipefail
@@ -16,7 +17,7 @@ g++ -std=gnu++2a -O1 -w -DARDUINO=10800 -I stubs -I "$GFX" -I .deps/ajson/src \
   stills.cpp "$GFX/Adafruit_GFX.cpp" -o .deps/stills
 rm -rf out/stills && .deps/stills >/dev/null
 IM=convert; command -v magick >/dev/null && IM="magick"
-for n in notes-save notes-saved all-notes; do
+for n in notes-save notes-saved all-notes tasks timer menu draw; do
   $IM "out/stills/$n.pgm" -colorspace Gray "PNG8:$ROOT/docs/media/screens/$n.png"
 done
-ls -l "$ROOT"/docs/media/screens/{notes-save,notes-saved,all-notes}.png
+ls -l "$ROOT"/docs/media/screens/{notes-save,notes-saved,all-notes,tasks,timer,menu,draw}.png
