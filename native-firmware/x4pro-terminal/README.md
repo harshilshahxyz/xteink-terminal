@@ -30,7 +30,9 @@ The X4 Pro is a different device from the original X4: it uses an ESP32-S3 inste
 - **Power off:** the current page stays on screen with an "Off" footer. E-ink needs no power to hold an image, so your to-do list stays readable while the reader sleeps. It also turns itself off at 3% battery.
 - **Text styles:** Sans, Serif or Mono (JetBrains Mono) in five sizes, plus Center (sign mode) and Invert. Settings are remembered.
 - **Frontlight:** brightness and warmth (cool white to warm), from **Menu → Light** on the reader, the **Light** panel on the page, or by holding the Home key to switch it on or off. Remembered across restarts, and always switched off when the reader turns off.
-- **Touchscreen:** a tab bar along the bottom (Notes, Tasks, Timer, Menu) with up/down arrows when there's more to scroll. Tap a task to check it off (the page updates within a few seconds), and tap timer presets and buttons. See [Touch](#touch). Switching views (a tab tap, a swipe, the menu) uses a fast refresh instead of a full one, so the screen answers a touch right away; every sixth switch is a full refresh to clear ghosting.
+- **Touchscreen:** a tab bar along the bottom (Notes, Tasks, Timer, Draw, Menu) with up/down arrows when there's more to scroll. You choose which views are on the tab bar and what's in the menu, from **Menu → Edit** on the reader or **Display** on the page. Tap a task to check it off (the page updates within a few seconds), and tap timer presets and buttons. See [Touch](#touch). Switching views (a tab tap, a swipe, the menu) uses a fast refresh instead of a full one, so the screen answers a touch right away; every sixth switch is a full refresh to clear ghosting.
+- **Draw:** write or sketch with a capacitive stylus or a finger. The ink follows the pen, a resting hand leaves no marks once the pen is down, and there's an eraser, Undo and Clear. The drawing is kept on the reader, stays on screen when it's off, and can be saved as a picture from the page. See [Draw](#draw).
+- **Quick refresh:** a small change, like a ticked task, a typed word or a pen stroke, refreshes only the rows that changed instead of the whole panel, which is several times quicker. A redraw that changes nothing on screen skips the refresh. This is on for the UC8279 screen, and can be turned off under **Display → Quick refresh for small changes**.
 
 **On the page** (http://x4pro.local, or the IP address shown on the reader)
 - **Notes** tab: type and it streams to the reader. **Save** and **New note** under the box do what the reader's own buttons do, and the saved notes are listed there to open or delete.
@@ -39,7 +41,7 @@ The X4 Pro is a different device from the original X4: it uses an ESP32-S3 inste
 - **Python** tab: write Python and run it. The editor indents like a code editor: Enter keeps the indentation (one level in after a colon, one out after `return`), Tab and Shift+Tab move whole selected lines, Backspace removes a level, and guides show each level. It runs in your browser (Pyodide, downloaded on the first run, so it needs internet), and the code and output appear on the reader.
 - **Reader mirror:** the sidebar shows the exact image on the e-ink screen, sent by the reader itself.
 - **Ask** tab: ask Claude, or any model on OpenRouter, optionally with web search and with your notes and tasks as context. It uses your own API key, called straight from your browser, so the reader never sees it.
-- **Display** and **Device** panels: fonts and sizes, battery, Wi-Fi signal, screen controller, full refresh, reset Wi-Fi, turn off, tap to wake, the touch test and Bluetooth.
+- **Display** and **Device** panels: fonts and sizes, quick refresh, what's on the reader's tab bar and menu, battery, Wi-Fi signal, screen controller, full refresh, reset Wi-Fi, turn off, tap to wake, the touch test, the drawing (open, save as a PNG, clear) and Bluetooth.
 
 The page sets the reader's clock and time zone every time you open it, and the reader also syncs from the internet (NTP).
 
@@ -53,24 +55,31 @@ The page sets the reader's clock and time zone every time you open it, and the r
 
 **Touch**
 
-Everything is on screen: a tab bar along the bottom with **Notes**, **Tasks**, **Timer** and **Menu**, and **▲ ▼** arrows at its right end whenever there's more to scroll (a hollow arrow means you're at that end). While a timer runs, its tab shows the minutes left, like **Timer 14m**. You can hide the bar under **Display → Touch buttons on the reader**.
+Everything is on screen: a tab bar along the bottom with **Notes**, **Tasks**, **Timer**, **Draw** and **Menu**, and **▲ ▼** arrows at its right end whenever there's more to scroll (a hollow arrow means you're at that end). While a timer runs, its tab shows the minutes left, like **14 min**. You can hide the bar under **Display → Touch buttons on the reader**; its views then show up in the menu.
+
+**Choosing what's there.** **Menu → Edit** on the reader lists everything twice: once for the tab bar (Notes, Tasks, Timer, Draw) and once for the menu (those four plus Light, Text size, Full refresh, Address, Touch test and Turn off). Tap a name to add it (filled) or remove it. Menu itself always stays on the tab bar. The page has the same choice under **Display → Tab bar on the reader / Menu on the reader**. A view that's on neither is out of the way, and left/right swipes skip it too. Out of the box, the four views are on the tab bar and the six settings are in the menu.
+
+The tabs, the arrows and everything on Menu and Light act the moment your finger lands, not when it lifts. Tasks, timer buttons and saved notes still act on the lift, so a swipe that starts on one stays a swipe. Touch is read on its own task every 4 ms, so a tap made while the screen is refreshing is still caught.
 
 | Gesture | Where | Does |
 |---|---|---|
-| Tap | Tab bar | Switches view. **Menu** opens the menu; tap it again to close. |
+| Tap | Tab bar | Switches view. **Menu** opens the menu; tap it again to close. **Draw** opens the drawing. |
 | Tap | A task | Checks it off, or back on. Saved, and the page picks it up. |
 | Tap | Timer screen | Presets (5, 15, 25, 50 min) when no timer is running; Pause/Resume, +1 min and Cancel while it runs; Again or Dismiss when it ends. Tapping the digits also pauses. |
-| Tap | Menu | Light, Text size (cycles S to Huge), Full refresh, Show address, Touch test, Turn off |
+| Tap | Menu | Whatever you've put there. Out of the box: Light, Text size (cycles S to Huge), Full refresh, Address (shows how to reach the page), Touch test, Turn off. **Edit** chooses what's on the menu and the tab bar. |
 | Tap | Light screen | Dimmer / Brighter and Cooler / Warmer step buttons, or tap anywhere on a bar to jump there |
 | Swipe left / right | Anywhere | Shortcut: next / previous view, including the last answer if there is one |
 | Swipe up / down | Notes, answers, tasks | Shortcut for the arrows: a page at a time |
+| Draw | Draw | Pen or finger on the paper leaves ink. Swipes draw too, so use the tabs or the Home key to leave. |
 | Home key | Anywhere | Shortcut for Menu |
 | Hold Home key | Anywhere | Frontlight on or off |
 
 <p align="center">
+  <img src="../../docs/media/screens/draw.png" width="260" alt="Draw: Pen, Eraser, Undo and Clear along the top, and a pen sketch of mountains, a flag, birds and the sun">
   <img src="../../docs/media/screens/timer-presets.png" width="260" alt="Timer presets: 5, 15, 25 and 50 minute buttons">
   <img src="../../docs/media/screens/timer.png" width="260" alt="Running timer with Pause, +1 min and Cancel buttons">
-  <img src="../../docs/media/screens/menu.png" width="260" alt="Menu: light, text size, full refresh, show address, touch test, turn off">
+  <img src="../../docs/media/screens/menu.png" width="260" alt="Menu: six tiles with icons, for Light at 55%, Text size M, Full refresh, Address with the reader's IP, Touch test and Turn off, and an Edit button">
+  <img src="../../docs/media/screens/menu-edit.png" width="260" alt="Edit menu: names to tap on or off, in a row for the tab bar and two rows for the menu">
   <img src="../../docs/media/screens/captions.png" width="260" alt="Live captions: English lines, each followed by its Spanish translation in italics behind a rule">
   <img src="../../docs/media/screens/accents.png" width="260" alt="Notes in Spanish, French, German and Danish with accented letters">
   <img src="../../docs/media/screens/light.png" width="260" alt="Light screen with brightness and warmth sliders">
@@ -79,6 +88,21 @@ Everything is on screen: a tab bar along the bottom with **Notes**, **Tasks**, *
 **If taps land in the wrong place, run the touch test.** Open it from **Menu → Touch test** or **Device → Touch test** on the page, then tap the circle in the top-left corner. That one tap sets which way the touch panel is mounted. Then tap around: each dot should land under your finger. Tap **Done** when you're finished.
 
 **Tap to wake** (Device panel, off by default) keeps the touch controller powered while the reader is off, so a tap wakes it like the power button does. It uses more battery while off, and it never arms after a low-battery shutdown.
+
+### Draw
+
+Tap **Draw** in the tab bar. Below the tool bar is paper: write or sketch on it with a stylus or a finger.
+
+- **Which stylus:** the X4 Pro has a capacitive touchscreen (a GT911, made for fingers), so it needs a capacitive stylus: a rubber or mesh tip about 5 mm or wider, or a battery-powered "universal" stylus made for any phone or tablet. Fine plastic tips, and pens made for one brand of tablet (Apple Pencil, Surface Pen, S Pen, Wacom EMR), don't work with this kind of screen. There's no pressure, tilt or hover.
+- **Resting your hand:** put the pen down first, then rest your hand. While the pen is down, other contacts leave no ink; when several land at once, the highest one is the pen. A hand that lands before the pen is taken for the pen, so lift it and start again.
+- **Tools:** **Pen** and **Eraser** switch what the pen does. **Undo** takes back the last stroke or Clear (up to 8 steps). **Clear** empties the page, and Undo brings it back.
+- **How quick:** each burst of ink goes to the panel as a window of just the rows the pen covered, while touch keeps being read in the background, so the line catches up with the pen a moment later. Strokes never cause a full-screen flash; the next view change, or the Right button, clears any ghosting.
+- **Kept on the reader:** the drawing is saved to the reader's storage a couple of seconds after you lift the pen (compressed, a few KB for a page of writing), when you leave Draw, and before it turns off. If the reader is off with Draw on screen, the drawing stays there, and it comes back to Draw when it wakes.
+- **On the page:** **Device → Drawing** has *Draw on the reader*, *Save as picture* (a PNG, black ink on white) and *Clear drawing*. `GET /sketch.bmp` returns the drawing as a 1-bit BMP; `POST /sketch` takes `{"clear":true}`, `{"undo":true}` or `{"open":true}`.
+
+### How the screen refreshes
+
+A whole-panel fast refresh on this glass takes about half a second, and it runs in the background so the reader keeps answering the page meanwhile. On the UC8279 screen, a small change (half the rows or fewer, or any new ink in Draw) instead goes out as a window: the panel scans only those rows, which is several times quicker, and it doesn't flash. The SSD1677 and UC8179 batches keep the whole-panel refresh until they've been tried with this firmware. Every refresh is logged on the serial monitor (`pio device monitor`) with its time, for example `Refresh: window 504x40 at 96,300 in 140 ms`, so you can compare.
 
 The original `mac-bridge/x4_tmux_bridge.py` still works unchanged. It sends terminal frames to `POST /frame`.
 

@@ -184,8 +184,8 @@ Rtc rtc;
 BatteryMonitor* battery = nullptr;
 
 // New modes go at the end: the saved mode is stored as its number.
-enum Mode : uint8_t { WAITING, NOTES, TODO, ANSWER, TERMINAL, TIMER, MENU, TOUCHTEST, LIGHT, NOTELIST, SKETCH };
-const char* const MODE_NAMES[] = {"waiting", "notes", "todo", "answer", "terminal", "timer", "menu", "touchtest", "light", "notelist", "sketch"};
+enum Mode : uint8_t { WAITING, NOTES, TODO, ANSWER, TERMINAL, TIMER, MENU, TOUCHTEST, LIGHT, NOTELIST, SKETCH, MENUEDIT };
+const char* const MODE_NAMES[] = {"waiting", "notes", "todo", "answer", "terminal", "timer", "menu", "touchtest", "light", "notelist", "sketch", "menuedit"};
 Mode mode = WAITING;
 Mode modeBeforeMenu = NOTES;
 
@@ -232,7 +232,8 @@ enum HitKind : uint8_t {
     HIT_NAV, HIT_SCROLL, HIT_TEST_DONE,
     HIT_LIGHT_TOGGLE, HIT_LIGHT_DOWN, HIT_LIGHT_UP, HIT_LIGHT_BAR, HIT_WARM_DOWN, HIT_WARM_UP, HIT_WARM_BAR,
     HIT_NOTE_SAVE, HIT_NOTE_NEW, HIT_NOTE_OPEN, HIT_NOTE_LIST,
-    HIT_PEN_TOOL, HIT_PEN_UNDO, HIT_PEN_CLEAR
+    HIT_PEN_TOOL, HIT_PEN_UNDO, HIT_PEN_CLEAR,
+    HIT_MENU_EDIT, HIT_EDIT_TAB, HIT_EDIT_MENU, HIT_EDIT_DONE
 };
 struct Hit {
     int16_t x, y, w, h;
@@ -247,8 +248,20 @@ void addHit(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t kind, uint16_t a
     if (hitCount < MAX_HITS) hits[hitCount++] = {x, y, w, h, kind, arg};
 }
 
-enum MenuItem : uint8_t { MI_NOTES, MI_TASKS, MI_TIMER, MI_LIGHT, MI_SIZE, MI_REFRESH, MI_INFO, MI_TOUCH, MI_OFF, MI_DRAW };
-const char* const MENU_LABELS[] = {"Notes", "Tasks", "Timer", "Light", "Text size", "Full refresh", "Show address", "Touch test", "Turn off", "Draw"};
+// Everything the tab bar and the menu can hold. The numbers are bit positions
+// in the saved layout, so new items go at the end.
+enum MenuItem : uint8_t { MI_NOTES, MI_TASKS, MI_TIMER, MI_LIGHT, MI_SIZE, MI_REFRESH, MI_INFO, MI_TOUCH, MI_OFF, MI_DRAW, MI_COUNT };
+const char* const MENU_LABELS[] = {"Notes", "Tasks", "Timer", "Light", "Text size", "Full refresh", "Address", "Touch test", "Turn off", "Draw"};
+const char* const MENU_KEYS[] = {"notes", "tasks", "timer", "light", "size", "refresh", "address", "touchtest", "off", "draw"};
+// The order they're shown in, views first.
+const uint8_t MENU_ORDER[MI_COUNT] = {MI_NOTES, MI_TASKS, MI_TIMER, MI_DRAW, MI_LIGHT, MI_SIZE, MI_REFRESH, MI_INFO, MI_TOUCH, MI_OFF};
+bool isView(uint8_t item) { return item == MI_NOTES || item == MI_TASKS || item == MI_TIMER || item == MI_DRAW; }
+// What's where, chosen by the user (Menu > Edit on the reader, or the page):
+// views on the tab bar, and anything on the menu. Menu itself is always a tab.
+const uint16_t TABS_DEFAULT = 1 << MI_NOTES | 1 << MI_TASKS | 1 << MI_TIMER | 1 << MI_DRAW;
+const uint16_t MENU_DEFAULT = 1 << MI_LIGHT | 1 << MI_SIZE | 1 << MI_REFRESH | 1 << MI_INFO | 1 << MI_TOUCH | 1 << MI_OFF;
+uint16_t tabBits = TABS_DEFAULT;
+uint16_t menuBits = MENU_DEFAULT;
 const char* const SIZE_LABELS[] = {"S", "M", "L", "XL", "Huge"};
 const int16_t NAV_H = 58;
 int lastNavTimerMin = -1;
@@ -268,7 +281,7 @@ struct Light {
 } light;
 
 // Sub-screens of the menu: closing them goes back to where you were.
-bool isMenuScreen(Mode m) { return m == MENU || m == TOUCHTEST || m == LIGHT; }
+bool isMenuScreen(Mode m) { return m == MENU || m == TOUCHTEST || m == LIGHT || m == MENUEDIT; }
 
 // Draw: a stylus (or a finger) leaves ink on the page. The drawing is its own
 // 1-bit layer, the size of the screen (1 = ink), composed over the page when
@@ -430,6 +443,8 @@ void loadState() {
     style.statusBar = prefs.getBool("bar", true);
     style.nav = prefs.getBool("nav", true);
     style.quick = prefs.getBool("quick", true);
+    tabBits = prefs.getUShort("tabs", TABS_DEFAULT) & TABS_DEFAULT;
+    menuBits = prefs.getUShort("menu", MENU_DEFAULT) & ((1 << MI_COUNT) - 1);
     tzOffsetMin = prefs.getShort("tz", 0);
     clock24 = prefs.getBool("clock24", false);
     notes = prefs.getString("notes", "");
@@ -463,6 +478,13 @@ void saveStyle() {
     prefs.putBool("bar", style.statusBar);
     prefs.putBool("nav", style.nav);
     prefs.putBool("quick", style.quick);
+    prefs.end();
+}
+
+void saveLayout() {
+    prefs.begin("x4term", false);
+    prefs.putUShort("tabs", tabBits);
+    prefs.putUShort("menu", menuBits);
     prefs.end();
 }
 
@@ -1516,69 +1538,251 @@ void drawTimer() {
 }
 
 // Menu items: the views are only listed when the tab bar is hidden.
+// Items this reader has: Light needs a frontlight, Draw and Touch test a touchscreen.
+bool itemAvailable(uint8_t item) {
+    if (item == MI_LIGHT) return frontlight.present();
+    if (item == MI_DRAW || item == MI_TOUCH) return touchPresent;
+    return item < MI_COUNT;
+}
+
+bool onTabBar(uint8_t item) { return isView(item) && (tabBits >> item & 1) && itemAvailable(item); }
+
+// What the menu shows, in order: the items chosen for it, plus the tab bar's
+// views when the tab bar is hidden, so nothing gets lost.
 uint8_t menuItems(uint8_t* out) {
     uint8_t n = 0;
-    if (!navVisible()) {
-        out[n++] = MI_NOTES;
-        out[n++] = MI_TASKS;
-        out[n++] = MI_TIMER;
-        if (touchPresent) out[n++] = MI_DRAW;
+    for (uint8_t item : MENU_ORDER) {
+        if (!itemAvailable(item)) continue;
+        const bool fromTabs = !navVisible() && onTabBar(item);
+        if ((menuBits >> item & 1) || fromTabs) out[n++] = item;
     }
-    if (frontlight.present()) out[n++] = MI_LIGHT;
-    out[n++] = MI_SIZE;
-    out[n++] = MI_REFRESH;
-    out[n++] = MI_INFO;
-    out[n++] = MI_TOUCH;
-    out[n++] = MI_OFF;
     return n;
 }
 
-void drawMenu() {
-    canvas.setTextColor(ink());
-    const int16_t top = contentTop();
-    setFontBoth(&FreeSans18pt7b, 1);
-    canvas.setCursor(MARGIN_X, top + 30);
-    canvas.print("Menu");
-    setFontBoth(&FreeSans9pt7b, 1);
-    drawRight(navVisible() ? "Tap Menu again to close" : "Home key to close", W - MARGIN_X, top + 28);
-    uint8_t items[10];
-    const uint8_t count = menuItems(items);
-    const int16_t listTop = top + 46;
-    const int16_t rowH = min<int>(58, (contentBottom() + 8 - listTop) / count);
-    setFontBoth(&FreeSans18pt7b, 1);
-    const int16_t capH = FreeSans18pt7b.glyph['A' - FreeSans18pt7b.first].height;
-    for (uint8_t i = 0; i < count; i++) {
-        const uint8_t item = items[i];
-        int16_t y = listTop + i * rowH;
-        if (i) canvas.drawFastHLine(MARGIN_X, y, W - 2 * MARGIN_X, ink());
-        const int16_t baseline = y + (rowH + capH) / 2;
-        canvas.setCursor(MARGIN_X + 8, baseline);
-        canvas.print(MENU_LABELS[item]);
-        int16_t cx = W - MARGIN_X - 14, cy = y + rowH / 2;
-        if (item == MI_LIGHT) {
-            setFontBoth(&FreeSans12pt7b, 1);
-            drawRight(light.on ? String(light.brightness) + "%" : String("Off"), W - MARGIN_X - 34, baseline - 2);
-            setFontBoth(&FreeSans18pt7b, 1);
-        }
-        if (item == MI_SIZE) {
-            // Current size, then the next one it will switch to.
-            setFontBoth(&FreeSans12pt7b, 1);
-            drawRight(String(SIZE_LABELS[style.size]) + "  >  " + SIZE_LABELS[(style.size + 1) % SIZE_COUNT],
-                      W - MARGIN_X - 4, baseline - 2);
-            setFontBoth(&FreeSans18pt7b, 1);
-        } else {
-            for (int8_t d = 0; d < 2; d++) {
-                canvas.drawLine(cx - 6 + d, cy - 9, cx + 2 + d, cy, ink());
-                canvas.drawLine(cx + 2 + d, cy, cx - 6 + d, cy + 9, ink());
-            }
-        }
-        addHit(0, y, W, rowH, HIT_MENU, item);
+// Somewhere a view can be reached from: the tab bar, the menu, or both.
+bool viewReachable(uint8_t item) { return itemAvailable(item) && ((tabBits | menuBits) >> item & 1); }
+
+// ---- Icons for the menu, drawn with lines and circles, about 44 px across ----
+
+// A line with round ends, `r` pixels either side of its middle.
+void thickLine(float x0, float y0, float x1, float y1, int16_t r, uint16_t c) {
+    const float len = sqrtf((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+    const int n = max(1, (int)len);
+    for (int i = 0; i <= n; i++)
+        canvas.fillCircle((int16_t)lroundf(x0 + (x1 - x0) * i / n), (int16_t)lroundf(y0 + (y1 - y0) * i / n), r, c);
+}
+
+// An arc from angle a0 to a1 (degrees, 0 = right, 90 = down).
+void thickArc(int16_t cx, int16_t cy, float rad, float a0, float a1, int16_t r, uint16_t c) {
+    const int steps = max(8, (int)(fabsf(a1 - a0) * rad / 40));
+    for (int i = 0; i <= steps; i++) {
+        const float a = (a0 + (a1 - a0) * i / steps) * (float)M_PI / 180;
+        canvas.fillCircle((int16_t)lroundf(cx + rad * cosf(a)), (int16_t)lroundf(cy + rad * sinf(a)), r, c);
     }
 }
 
-// The tab bar: Notes, Tasks, Timer, Draw, Menu, plus up/down arrows when there's more to see.
-const uint8_t NAV_TABS = 5;
-const uint8_t NAV_MENU = 4;  // HIT_NAV arg of the Menu tab
+void drawMenuIcon(uint8_t item, int16_t cx, int16_t cy) {
+    const uint16_t c = ink();
+    switch (item) {
+        case MI_NOTES:  // a page with lines on it
+            canvas.drawRoundRect(cx - 16, cy - 21, 32, 42, 4, c);
+            canvas.drawRoundRect(cx - 15, cy - 20, 30, 40, 3, c);
+            for (int8_t i = 0; i < 3; i++) thickLine(cx - 8, cy - 9 + i * 8, i == 2 ? cx + 2 : cx + 8, cy - 9 + i * 8, 1, c);
+            break;
+        case MI_TASKS:  // a ticked box
+            canvas.drawRoundRect(cx - 18, cy - 18, 36, 36, 6, c);
+            canvas.drawRoundRect(cx - 17, cy - 17, 34, 34, 5, c);
+            thickLine(cx - 9, cy + 1, cx - 3, cy + 8, 2, c);
+            thickLine(cx - 3, cy + 8, cx + 10, cy - 8, 2, c);
+            break;
+        case MI_TIMER:  // a stopwatch
+            thickArc(cx, cy + 3, 18, 0, 360, 1, c);
+            canvas.fillRect(cx - 5, cy - 22, 10, 4, c);
+            thickLine(cx, cy - 19, cx, cy - 16, 1, c);
+            thickLine(cx, cy + 3, cx, cy - 8, 1, c);
+            thickLine(cx, cy + 3, cx + 8, cy + 8, 1, c);
+            break;
+        case MI_DRAW:  // a pencil
+            thickLine(cx - 6, cy + 6, cx + 13, cy - 13, 5, c);
+            thickLine(cx + 3, cy - 10, cx + 10, cy - 3, 1, paper());  // where the eraser meets the body
+            canvas.fillTriangle(cx - 11, cy + 2, cx - 2, cy + 11, cx - 17, cy + 17, c);
+            break;
+        case MI_LIGHT:  // a sun
+            canvas.fillCircle(cx, cy, 8, c);
+            for (int a = 0; a < 360; a += 45) {
+                const float r = a * (float)M_PI / 180;
+                thickLine(cx + 13 * cosf(r), cy + 13 * sinf(r), cx + 19 * cosf(r), cy + 19 * sinf(r), 1, c);
+            }
+            break;
+        case MI_SIZE: {  // "Aa"
+            setFontBoth(&FreeSans18pt7b, 1);
+            const int16_t wA = textWidth("A");
+            setFontBoth(&FreeSans12pt7b, 1);
+            const int16_t wa = textWidth("a");
+            const int16_t x = cx - (wA + wa + 2) / 2;
+            canvas.setTextColor(c);
+            setFontBoth(&FreeSans18pt7b, 1);
+            canvas.setCursor(x, cy + 12);
+            canvas.print("A");
+            setFontBoth(&FreeSans12pt7b, 1);
+            canvas.setCursor(x + wA + 2, cy + 12);
+            canvas.print("a");
+            break;
+        }
+        case MI_REFRESH: {  // a circular arrow
+            const float end = 320, rad = 16;
+            thickArc(cx, cy, rad, 30, end, 1, c);
+            const float a = end * (float)M_PI / 180;
+            const float ex = cx + rad * cosf(a), ey = cy + rad * sinf(a);
+            const float tx = -sinf(a), ty = cosf(a), nx = cosf(a), ny = sinf(a);
+            canvas.fillTriangle(ex + 8 * tx, ey + 8 * ty, ex + 7 * nx, ey + 7 * ny, ex - 7 * nx, ey - 7 * ny, c);
+            break;
+        }
+        case MI_INFO:  // Wi-Fi
+            for (int8_t k = 1; k <= 3; k++) thickArc(cx, cy + 14, 8 * k, 225, 315, 1, c);
+            canvas.fillCircle(cx, cy + 14, 3, c);
+            break;
+        case MI_TOUCH:  // a target
+            thickArc(cx, cy, 13, 0, 360, 1, c);
+            thickLine(cx - 21, cy, cx - 8, cy, 1, c);
+            thickLine(cx + 8, cy, cx + 21, cy, 1, c);
+            thickLine(cx, cy - 21, cx, cy - 8, 1, c);
+            thickLine(cx, cy + 8, cx, cy + 21, 1, c);
+            canvas.fillCircle(cx, cy, 3, c);
+            break;
+        case MI_OFF:  // the power symbol
+            thickArc(cx, cy + 2, 17, -50, 230, 1, c);
+            thickLine(cx, cy - 21, cx, cy - 2, 1, c);
+            break;
+    }
+}
+
+// The line under a tile's name: what it's set to now, where that helps.
+String menuValue(uint8_t item) {
+    switch (item) {
+        case MI_LIGHT: return light.on ? String(light.brightness) + "%" : String("Off");
+        case MI_SIZE: return SIZE_LABELS[style.size];
+        case MI_INFO: return WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : String("Not connected");
+        case MI_TASKS: {
+            uint8_t open = 0;
+            for (uint8_t i = 0; i < todoCount; i++)
+                if (!todos[i].done) open++;
+            return todoCount ? String(open) + " left" : String("");
+        }
+        case MI_TIMER:
+            if (timer.active && !timer.finished) return String((timerRemainingMs() + 59999) / 60000) + " min left";
+            return "";
+        default: return "";
+    }
+}
+
+// The menu: a grid of tiles, each an icon and a name. Edit chooses what's here
+// and what's on the tab bar.
+void drawMenu() {
+    canvas.setTextColor(ink());
+    const int16_t top = contentTop() - 4;
+    setFontBoth(&FreeSans12pt7b, 1);
+    canvas.setCursor(MARGIN_X, top + 26);
+    canvas.print("Menu");
+    if (!navVisible()) {
+        setFontBoth(&FreeSans9pt7b, 1);
+        canvas.setCursor(MARGIN_X + textWidth("Menu") + 60, top + 25);
+        canvas.print("Home key to close");
+    }
+    if (touchPresent) drawButton(W - MARGIN_X - 96, top + 2, 96, 34, "Edit", &FreeSans12pt7b, false, HIT_MENU_EDIT);
+
+    uint8_t items[MI_COUNT];
+    const uint8_t count = menuItems(items);
+    const int16_t gridTop = top + 48, gridBottom = contentBottom(), gap = 14;
+    if (!count) {
+        setFontBoth(&FreeSans12pt7b, 1);
+        drawCentered("Nothing here yet.", (gridTop + gridBottom) / 2 - 10);
+        setFontBoth(&FreeSans9pt7b, 1);
+        drawCentered("Tap Edit to choose what goes in the menu.", (gridTop + gridBottom) / 2 + 20);
+        return;
+    }
+    const uint8_t cols = count <= 3 ? count : count <= 6 ? 3 : count <= 8 ? 4 : 5;
+    const uint8_t rows = (count + cols - 1) / cols;
+    const int16_t tw = (W - 2 * MARGIN_X - (cols - 1) * gap) / cols;
+    const int16_t th = min<int>(150, (gridBottom - gridTop - (rows - 1) * gap) / rows);
+    for (uint8_t i = 0; i < count; i++) {
+        const uint8_t item = items[i];
+        const int16_t x = MARGIN_X + (i % cols) * (tw + gap), y = gridTop + (i / cols) * (th + gap);
+        canvas.drawRoundRect(x, y, tw, th, 14, ink());
+        canvas.drawRoundRect(x + 1, y + 1, tw - 2, th - 2, 13, ink());
+        drawMenuIcon(item, x + tw / 2, y + th * 36 / 100);
+        canvas.setTextColor(ink());
+        setFontBoth(&FreeSans12pt7b, 1);
+        const char* label = MENU_LABELS[item];
+        canvas.setCursor(x + (tw - textWidth(label)) / 2, y + th * 72 / 100);
+        canvas.print(label);
+        const String value = menuValue(item);
+        if (value.length()) {
+            setFontBoth(&FreeSans9pt7b, 1);
+            canvas.setCursor(x + (tw - textWidth(value)) / 2, y + th * 89 / 100);
+            canvas.print(value);
+        }
+        addHit(x, y, tw, th, HIT_MENU, item);
+    }
+}
+
+// A name in a pill: filled when it's switched on. Smaller type if the name is long.
+void drawChip(int16_t x, int16_t y, int16_t w, int16_t h, const char* label, bool on, uint8_t kind, uint16_t arg) {
+    if (on) {
+        canvas.fillRoundRect(x, y, w, h, h / 2, ink());
+    } else {
+        canvas.drawRoundRect(x, y, w, h, h / 2, ink());
+        canvas.drawRoundRect(x + 1, y + 1, w - 2, h - 2, h / 2 - 1, ink());
+    }
+    setFontBoth(&FreeSans12pt7b, 1);
+    if (textWidth(label) > w - 20) setFontBoth(&FreeSans9pt7b, 1);
+    canvas.setTextColor(on ? paper() : ink());
+    canvas.setCursor(x + (w - textWidth(label)) / 2, y + h / 2 + 7);
+    canvas.print(label);
+    canvas.setTextColor(ink());
+    addHit(x, y - 4, w, h + 8, kind, arg);
+}
+
+// Menu > Edit: tap a name to put it on (filled) or take it off.
+void drawMenuEdit() {
+    canvas.setTextColor(ink());
+    const int16_t top = contentTop() - 4;
+    setFontBoth(&FreeSans12pt7b, 1);
+    canvas.setCursor(MARGIN_X, top + 26);
+    canvas.print("Edit menu");
+    setFontBoth(&FreeSans9pt7b, 1);
+    canvas.setCursor(MARGIN_X + textWidth("Edit menu") + 48, top + 25);
+    canvas.print("Tap to add or remove");
+    drawButton(W - MARGIN_X - 96, top + 2, 96, 34, "Done", &FreeSans12pt7b, true, HIT_EDIT_DONE);
+
+    const int16_t chipH = 44, gap = 10, cols = 5;
+    const int16_t chipW = (W - 2 * MARGIN_X - (cols - 1) * gap) / cols;
+    int16_t y = top + 62;
+    setFontBoth(&FreeSans9pt7b, 1);
+    canvas.setCursor(MARGIN_X, y);
+    canvas.print(navVisible() || !touchPresent ? "Tab bar (Menu is always there)" : "Tab bar (hidden: turn it on from the page)");
+    y += 12;
+    uint8_t n = 0;
+    for (uint8_t item : MENU_ORDER) {
+        if (!isView(item) || !itemAvailable(item)) continue;
+        drawChip(MARGIN_X + n * (chipW + gap), y, chipW, chipH, MENU_LABELS[item], tabBits >> item & 1, HIT_EDIT_TAB, item);
+        n++;
+    }
+    y += chipH + 34;
+    setFontBoth(&FreeSans9pt7b, 1);
+    canvas.setCursor(MARGIN_X, y);
+    canvas.print("Menu");
+    y += 12;
+    n = 0;
+    for (uint8_t item : MENU_ORDER) {
+        if (!itemAvailable(item)) continue;
+        const int16_t x = MARGIN_X + (n % cols) * (chipW + gap), cy = y + (n / cols) * (chipH + gap);
+        drawChip(x, cy, chipW, chipH, MENU_LABELS[item], menuBits >> item & 1, HIT_EDIT_MENU, item);
+        n++;
+    }
+}
+
+// The tab bar: the views chosen for it, then Menu, plus up/down arrows when there's more to see.
 void drawNav() {
     const int16_t y0 = H - NAV_H;
     canvas.fillRect(0, y0, W, NAV_H, paper());
@@ -1601,26 +1805,39 @@ void drawNav() {
     }
     const int16_t arrowW = 90;
     const int16_t tabsW = W - (scrollable ? 2 * arrowW : 0);
-    const Mode tabModes[NAV_TABS] = {NOTES, TODO, TIMER, SKETCH, MENU};
-    String labels[NAV_TABS] = {"Notes", "Tasks", "Timer", "Draw", "Menu"};
-    if (timer.active && !timer.finished && mode != TIMER) {
-        uint32_t m = (timerRemainingMs() + 59999) / 60000;
-        labels[2] = m >= 60 ? String(m / 60) + "h" + String(m % 60) + "m" : String(m) + " min";
-        lastNavTimerMin = (int)m;
+    // Each tab's HIT_NAV arg is the mode it opens.
+    Mode tabModes[MI_COUNT];
+    String labels[MI_COUNT];
+    uint8_t tabs = 0;
+    for (uint8_t item : MENU_ORDER) {
+        if (!onTabBar(item)) continue;
+        tabModes[tabs] = item == MI_NOTES ? NOTES : item == MI_TASKS ? TODO : item == MI_TIMER ? TIMER : SKETCH;
+        labels[tabs] = MENU_LABELS[item];
+        if (item == MI_TIMER && timer.active && !timer.finished && mode != TIMER) {
+            uint32_t m = (timerRemainingMs() + 59999) / 60000;
+            labels[tabs] = m >= 60 ? String(m / 60) + "h" + String(m % 60) + "m" : String(m) + " min";
+            lastNavTimerMin = (int)m;
+        }
+        tabs++;
     }
+    tabModes[tabs] = MENU;
+    labels[tabs++] = "Menu";
     setFontBoth(&FreeSans12pt7b, 1);
     const int16_t capH = FreeSans12pt7b.glyph['A' - FreeSans12pt7b.first].height;
-    for (uint8_t i = 0; i < NAV_TABS; i++) {
-        const int16_t x = i * tabsW / NAV_TABS, w = (i + 1) * tabsW / NAV_TABS - x;
-        const bool active =
-            mode == tabModes[i] || (i == NAV_MENU && mode == LIGHT) || (i == 0 && mode == NOTELIST);
-        if (active) canvas.fillRoundRect(x + 6, y0 + 8, w - 12, NAV_H - 14, 8, ink());
-        else if (i) canvas.drawFastVLine(x, y0 + 14, NAV_H - 26, ink());
+    auto isActive = [](Mode m) { return mode == m || (m == MENU && isMenuScreen(mode)) || (m == NOTES && mode == NOTELIST); };
+    for (uint8_t i = 0; i < tabs; i++) {
+        const int16_t x = i * tabsW / tabs, w = (i + 1) * tabsW / tabs - x;
+        const Mode m = tabModes[i];
+        const bool active = isActive(m);
+        // Tabs are as wide as the bar allows; the dark pill stays a sensible size.
+        const int16_t pw = min<int>(w - 12, max<int>(150, textWidth(labels[i]) + 48));
+        if (active) canvas.fillRoundRect(x + (w - pw) / 2, y0 + 8, pw, NAV_H - 14, 8, ink());
+        else if (i && !isActive(tabModes[i - 1])) canvas.drawFastVLine(x, y0 + 14, NAV_H - 26, ink());
         canvas.setTextColor(active ? paper() : ink());
         canvas.setCursor(x + (w - textWidth(labels[i])) / 2, y0 + 2 + (NAV_H + capH) / 2);
         canvas.print(labels[i]);
         canvas.setTextColor(ink());
-        addHit(x, y0 - 10, w, NAV_H + 10, HIT_NAV, i);
+        addHit(x, y0 - 10, w, NAV_H + 10, HIT_NAV, m);
     }
     if (!scrollable) return;
     for (uint8_t k = 0; k < 2; k++) {
@@ -2140,6 +2357,7 @@ void render() {
         case LIGHT: drawLight(); break;
         case NOTELIST: drawNoteList(); break;
         case SKETCH: drawSketch(); break;
+        case MENUEDIT: drawMenuEdit(); break;
     }
     if (mode == NOTES) drawNoteBar();
     if (navVisible()) drawNav();
@@ -2821,6 +3039,12 @@ void handleStatus() {
     doc["statusBar"] = style.statusBar;
     doc["nav"] = style.nav;
     doc["quick"] = style.quick;
+    JsonArray tabsJ = doc["tabs"].to<JsonArray>();
+    JsonArray menuJ = doc["menu"].to<JsonArray>();
+    for (uint8_t item : MENU_ORDER) {
+        if (isView(item) && (tabBits >> item & 1)) tabsJ.add(MENU_KEYS[item]);
+        if (menuBits >> item & 1) menuJ.add(MENU_KEYS[item]);
+    }
     JsonObject b = doc["battery"].to<JsonObject>();
     b["known"] = batt.known;
     b["pct"] = batt.pct;
@@ -3030,6 +3254,19 @@ void handleStyle() {
     if (doc["statusBar"].is<bool>()) style.statusBar = doc["statusBar"].as<bool>();
     if (doc["nav"].is<bool>()) style.nav = doc["nav"].as<bool>();
     if (doc["quick"].is<bool>()) style.quick = doc["quick"].as<bool>();
+    // "tabs" / "menu": the full list of item keys for each (see MENU_KEYS).
+    bool layout = false;
+    for (const char* list : {"tabs", "menu"}) {
+        if (!doc[list].is<JsonArrayConst>()) continue;
+        uint16_t bits = 0;
+        for (JsonVariantConst v : doc[list].as<JsonArrayConst>())
+            for (uint8_t i = 0; i < MI_COUNT; i++)
+                if (v == MENU_KEYS[i]) bits |= 1 << i;
+        if (!strcmp(list, "tabs")) tabBits = bits & TABS_DEFAULT;
+        else menuBits = bits;
+        layout = true;
+    }
+    if (layout) saveLayout();
     styleChanged();
     handleStatus();
 }
@@ -3249,16 +3486,24 @@ void actOnHit(const Hit& h, int16_t x) {
             break;
         }
         case HIT_MENU: menuAction(h.arg); break;
-        case HIT_NAV:
-            if (h.arg == NAV_MENU) {
+        case HIT_NAV:  // arg: the mode the tab opens
+            if (h.arg == MENU) {
                 if (mode == MENU) closeMenu();
-                else openMenu();  // from Light, goes back up to the menu
-            } else if (h.arg == 0 && mode == NOTES && libraryReady && libraryCount > 0) {
+                else openMenu();  // from Light or Edit, goes back up to the menu
+            } else if (h.arg == NOTES && mode == NOTES && libraryReady && libraryCount > 0) {
                 openNoteList();  // Notes again is a shortcut for "All notes"
             } else {
-                const Mode tabs[] = {NOTES, TODO, TIMER, SKETCH};
-                goMode(tabs[min<int>(h.arg, 3)]);
+                goMode((Mode)h.arg);
             }
+            break;
+        case HIT_MENU_EDIT: setMode(MENUEDIT); break;
+        case HIT_EDIT_DONE: setMode(MENU); break;
+        case HIT_EDIT_TAB:
+        case HIT_EDIT_MENU:
+            if (h.kind == HIT_EDIT_TAB) tabBits ^= 1 << h.arg;
+            else menuBits ^= 1 << h.arg;
+            saveLayout();
+            requestRedraw();
             break;
         case HIT_SCROLL: scrollBy(h.arg == 0 ? -1 : 1); break;
         case HIT_NOTE_LIST: openNoteList(); break;
@@ -3351,7 +3596,7 @@ void onTap(float nx, float ny) {
 // button on Menu and Light, where a swipe means nothing. Everything else waits
 // for the finger to lift, so a swipe that starts on a task stays a swipe.
 bool actsOnPress(const Hit& h) {
-    return h.kind == HIT_NAV || h.kind == HIT_SCROLL || mode == MENU || mode == LIGHT;
+    return h.kind == HIT_NAV || h.kind == HIT_SCROLL || mode == MENU || mode == LIGHT || mode == MENUEDIT;
 }
 
 // Touch-down. True when it pressed a button, so the lift that follows is ignored.
@@ -3372,16 +3617,22 @@ void onSwipe(float sx, float sy, float ex, float ey) {
     toScreen(sx, sy, x0, y0);
     toScreen(ex, ey, x1, y1);
     const int dx = x1 - x0, dy = y1 - y0;
-    if (mode == MENU || mode == LIGHT || mode == SKETCH) return;
+    if (mode == MENU || mode == LIGHT || mode == MENUEDIT || mode == SKETCH) return;
     if (mode == TOUCHTEST) {
         if (touchTestPhase == 1) closeMenu();
         return;
     }
     deviceRev++;
     if (abs(dx) > abs(dy)) {
-        // Left/right: cycle the reader's views. Finger moving left = next.
-        Mode cycle[4] = {NOTES, TODO, TIMER, ANSWER};
-        const int n = answer.length() ? 4 : 3;
+        // Left/right: cycle the reader's views (those on the tab bar or in the
+        // menu, plus an answer if there is one). Finger moving left = next.
+        Mode cycle[4];
+        int n = 0;
+        if (viewReachable(MI_NOTES)) cycle[n++] = NOTES;
+        if (viewReachable(MI_TASKS)) cycle[n++] = TODO;
+        if (viewReachable(MI_TIMER)) cycle[n++] = TIMER;
+        if (answer.length()) cycle[n++] = ANSWER;
+        if (!n) return;
         int idx = -1;
         for (int i = 0; i < n; i++)
             if (cycle[i] == mode) idx = i;

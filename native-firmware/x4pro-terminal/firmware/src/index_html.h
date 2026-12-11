@@ -144,6 +144,10 @@ kbd{font:12px var(--mono);opacity:.6;margin-left:8px}
 .seg button{background:transparent;border:0;padding:9px 0;font-size:17px;color:var(--ink)}
 .seg button:hover{background:var(--hover)}
 .seg button.on{background:var(--ink);color:var(--bg)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{border:1px solid var(--strong);background:transparent;padding:7px 12px;font-size:14px;color:var(--ink)}
+.chips button:hover{background:var(--hover)}
+.chips button.on{background:var(--ink);border-color:var(--ink);color:var(--bg)}
 #font button[data-v=sans]{font-family:var(--sans)}
 #font button[data-v=serif]{font-family:var(--serif)}
 #font button[data-v=mono]{font-family:var(--mono);font-size:15px;letter-spacing:.04em}
@@ -307,6 +311,13 @@ details[open] summary svg{transform:rotate(180deg)}
      <label class="check"><input type="checkbox" id="invert">Invert display</label>
      <label class="check hidden" id="navRow"><input type="checkbox" id="nav">Touch buttons on the reader</label>
      <label class="check"><input type="checkbox" id="quick">Quick refresh for small changes</label>
+    </div>
+    <div class="hidden" id="layoutBox">
+     <div class="lbl">Tab bar on the reader</div>
+     <div class="chips" id="tabsSel"></div>
+     <div class="lbl" style="margin-top:14px">Menu on the reader</div>
+     <div class="chips" id="menuSel"></div>
+     <p class="note" style="margin-top:10px">Click to add or remove. Menu is always on the tab bar. On the reader: Menu, then Edit.</p>
     </div>
    </div>
   </details>
@@ -518,11 +529,27 @@ $('#addForm').onsubmit=e=>{
 $('#clearDone').onclick=()=>{tasks=tasks.filter(t=>!t.d);saveTasks()};
 
 // ---------- Display settings ----------
+// What the reader's tab bar and menu hold. Each list is sent whole.
+const ITEMS=[['notes','Notes'],['tasks','Tasks'],['timer','Timer'],['draw','Draw',s=>s.touch&&s.touch.present],['light','Light',s=>s.light&&s.light.present],
+ ['size','Text size'],['refresh','Full refresh'],['address','Address'],['touchtest','Touch test',s=>s.touch&&s.touch.present],['off','Turn off']];
+const VIEWS=['notes','tasks','timer','draw'];
+let layout={tabs:[],menu:[]};
+function paintLayout(s){
+ layout={tabs:s.tabs||[],menu:s.menu||[]};
+ const fill=(el,key,only)=>{el.innerHTML='';ITEMS.filter(([k,,ok])=>(!only||only.includes(k))&&(!ok||ok(s))).forEach(([k,label])=>{
+  const b=document.createElement('button');b.type='button';b.textContent=label;b.classList.toggle('on',layout[key].includes(k));
+  b.setAttribute('aria-pressed',layout[key].includes(k));
+  b.onclick=()=>{const l=layout[key].includes(k)?layout[key].filter(x=>x!==k):[...layout[key],k];setStyle({[key]:l})};
+  el.appendChild(b)})};
+ fill($('#tabsSel'),'tabs',VIEWS);fill($('#menuSel'),'menu');
+}
 function paint(s){
  $$('#font button').forEach(b=>b.classList.toggle('on',b.dataset.v===s.font));
  $$('#size button').forEach(b=>b.classList.toggle('on',b.dataset.v===s.size));
  $('#center').checked=!!s.center;$('#invert').checked=!!s.invert;$('#statusBar').checked=s.statusBar!==false;$('#nav').checked=s.nav!==false;$('#quick').checked=s.quick!==false;
  $('#navRow').classList.toggle('hidden',!(s.touch&&s.touch.present));
+ $('#layoutBox').classList.toggle('hidden',!(s.touch&&s.touch.present&&Array.isArray(s.menu)));
+ if(Array.isArray(s.menu))paintLayout(s);
  // The writing area previews the reader's font family.
  [notes,q].forEach(el=>{el.classList.toggle('f-sans',s.font==='sans');el.classList.toggle('f-mono',s.font==='mono')});
 }
@@ -574,7 +601,7 @@ confirmBtn($('#dClear'),'Clear drawing',()=>sketchCmd({clear:true}));
 confirmBtn($('#off2'),'Turn off',async()=>{try{await api('/power/off',{method:'POST'})}catch(e){}$('#off').classList.remove('hidden')});
 confirmBtn($('#wifi'),'Reset Wi-Fi',async()=>{try{await api('/reset-wifi')}catch(e){}status('Restarting','busy')});
 
-const MODE={notes:'Notes',todo:'Tasks',answer:'Answer',terminal:'Terminal',waiting:'Info',timer:'Timer',menu:'Menu',touchtest:'Touch test',light:'Light',notelist:'All notes',sketch:'Draw'};
+const MODE={notes:'Notes',todo:'Tasks',answer:'Answer',terminal:'Terminal',waiting:'Info',timer:'Timer',menu:'Menu',touchtest:'Touch test',light:'Light',notelist:'All notes',sketch:'Draw',menuedit:'Edit menu'};
 // Changes made by touching the reader: pull them into the page.
 let lastRev=null,lastTodosRev=null;
 async function pullTasks(){

@@ -225,16 +225,16 @@ int main() {
     uint8_t sizeBefore = style.size;
     tapHit(HIT_MENU, MI_SIZE); assert(style.size == (sizeBefore + 1) % SIZE_COUNT && mode == MENU);
     style.size = sizeBefore; saveStyle();
-    tapHit(HIT_NAV, NAV_MENU); assert(mode == ANSWER);           // Menu tab toggles it closed
-    tapHit(HIT_NAV, NAV_MENU); assert(mode == MENU);
-    tapHit(HIT_NAV, 1); assert(mode == TODO);             // tabs switch views
+    tapHit(HIT_NAV, MENU); assert(mode == ANSWER);           // Menu tab toggles it closed
+    tapHit(HIT_NAV, MENU); assert(mode == MENU);
+    tapHit(HIT_NAV, TODO); assert(mode == TODO);             // tabs switch views
     InputManager::home = true; handleTouch(); InputManager::home = true; handleTouch(); assert(mode == TODO);
 
     // Tab bar: Notes / Tasks / Timer, with the timer countdown on its tab.
-    tapHit(HIT_NAV, 0); assert(mode == NOTES);
-    tapHit(HIT_NAV, 2); assert(mode == TIMER && !timer.active);
+    tapHit(HIT_NAV, NOTES); assert(mode == NOTES);
+    tapHit(HIT_NAV, TIMER); assert(mode == TIMER && !timer.active);
     tapHit(HIT_TIMER_PRESET, 15); assert(timer.running);
-    tapHit(HIT_NAV, 1); assert(mode == TODO && timer.running);
+    tapHit(HIT_NAV, TODO); assert(mode == TODO && timer.running);
     render(); assert(lastNavTimerMin == 15);
     fakeMs += 61000; loop(); assert(lastNavTimerMin == 14);  // minute ticked: the tab was redrawn
     dump("18b-tasks-with-timer-tab");
@@ -289,7 +289,7 @@ int main() {
     InputManager::homeLong = true; handleTouch(); assert(light.on && FrontlightManager::duty == light.brightness);
     post(handleLightPost, R"({"on":false})"); assert(!light.on && FrontlightManager::duty == 0);
     post(handleLightPost, R"({"brightness":55})"); assert(light.on && light.brightness == 55 && FrontlightManager::duty == 55);
-    tapHit(HIT_NAV, NAV_MENU); assert(mode == MENU);                 // Menu tab from Light goes up to the menu
+    tapHit(HIT_NAV, MENU); assert(mode == MENU);                 // Menu tab from Light goes up to the menu
     dump("23-menu-with-light");
     InputManager::home = true; handleTouch(); assert(mode == TODO);
     int parkedBefore = FrontlightManager::parked;
@@ -367,7 +367,7 @@ int main() {
     assert(viewChangesSinceFull == 0);
     for (int i = 1; i <= FULL_REFRESH_EVERY_VIEWS; i++) {
         const int all0 = display.refreshes, full0 = display.fullRefreshes;
-        tapHit(HIT_NAV, i % 2);                                 // Tasks, Notes, Tasks, ...
+        tapHit(HIT_NAV, i % 2 ? TODO : NOTES);                  // Tasks, Notes, Tasks, ...
         assert(mode == (i % 2 ? TODO : NOTES) && dirty);
         updateDisplay();
         assert(display.refreshes == all0 + 1 && !dirty);
@@ -468,11 +468,11 @@ int main() {
         }
         assert(libraryCount == 10);
         post(handleTextPost, "Still writing this one");
-        tapHit(HIT_NAV, 0); assert(mode == NOTELIST && listFirst == 0 && libraryCount == 11);  // Notes again: a shortcut for All notes
+        tapHit(HIT_NAV, NOTES); assert(mode == NOTELIST && listFirst == 0 && libraryCount == 11);  // Notes again: a shortcut for All notes
         dump("29b-saved-notes-many");
         tapHit(HIT_SCROLL, 1); assert(listFirst == TILES_PER_PAGE);
         dump("29c-saved-notes-page-2");
-        tapHit(HIT_NAV, 0); assert(mode == NOTES);        // Notes from the tiles: back to the page
+        tapHit(HIT_NAV, NOTES); assert(mode == NOTES);        // Notes from the tiles: back to the page
 
         // With the touch buttons switched off, the Notes page has no bar and no hits.
         post(handleStyle, R"({"nav":false})");
@@ -505,7 +505,7 @@ int main() {
         };
         // A tab acts as the finger lands. The lift is the same touch, so it doesn't toggle the menu shut again.
         TouchEv e{}; e.kind = EV_DOWN; e.contact = 900;
-        centerOf(HIT_NAV, NAV_MENU, e.x[0], e.y[0]);
+        centerOf(HIT_NAV, MENU, e.x[0], e.y[0]);
         pushTouch(e); handleTouch(); assert(mode == MENU);
         e.kind = EV_TAP; pushTouch(e); handleTouch(); assert(mode == MENU);
         closeMenu(); assert(mode == TODO);
@@ -540,14 +540,14 @@ int main() {
         assert(display.winY >= BAR_H && display.winH <= 160 && display.winX % 8 == 0 && display.winW % 8 == 0);
         assert(memcmp(shownFrame, canvas.getBuffer(), FRAME_BYTES) == 0);  // the panel now matches the canvas
         // A new view is most of the screen: the whole panel, in the background.
-        w0 = display.windows; tapHit(HIT_NAV, 0); updateDisplay(); assert(display.windows == w0 && mode == NOTES);
+        w0 = display.windows; tapHit(HIT_NAV, NOTES); updateDisplay(); assert(display.windows == w0 && mode == NOTES);
         // A running timer stays on the background refresh between seconds.
-        tapHit(HIT_NAV, 2); updateDisplay(); tapHit(HIT_TIMER_PRESET, 5); updateDisplay();
+        tapHit(HIT_NAV, TIMER); updateDisplay(); tapHit(HIT_TIMER_PRESET, 5); updateDisplay();
         w0 = display.windows; r0 = display.refreshes;
         fakeMs += 1000; loop(); assert(display.refreshes == r0 + 1 && display.windows == w0);
         cancelTimer(); updateDisplay();
         // The setting turns it off, and other panels don't use it.
-        tapHit(HIT_NAV, 1); updateDisplay();
+        tapHit(HIT_NAV, TODO); updateDisplay();
         post(handleStyle, R"({"quick":false})"); updateDisplay();
         assert(server.lastBody.indexOf("\"quick\":false") > 0);
         style.quick = true; loadState(); assert(!style.quick);  // kept across a restart
@@ -563,7 +563,7 @@ int main() {
         post(handleStyle, R"({"nav":true,"quick":true,"statusBar":true})");
         post(handleView, R"({"view":"todo"})"); updateDisplay();
         LittleFSStub::files().erase("/sketch.bin");
-        tapHit(HIT_NAV, 3); assert(mode == SKETCH);  // the Draw tab
+        tapHit(HIT_NAV, SKETCH); assert(mode == SKETCH);  // the Draw tab
         handleTouch(); assert(penMode);
         updateDisplay();
         dump("30-draw-empty");
@@ -674,11 +674,11 @@ int main() {
 
         // Opening Draw with a finger that stays down (it pressed the tab): sliding it onto the paper
         // draws nothing. Only a new touch draws.
-        press(HIT_NAV, 1); handleTouch(); assert(mode == TODO && !penMode);
+        press(HIT_NAV, TODO); handleTouch(); assert(mode == TODO && !penMode);
         {
             float nx = 0, ny = 0; render();
             for (uint8_t i = 0; i < hitCount; i++)
-                if (hits[i].kind == HIT_NAV && hits[i].arg == 3) { nx = (hits[i].x + hits[i].w / 2 + 0.5f) / W; ny = (hits[i].y + hits[i].h / 2 + 0.5f) / H; }
+                if (hits[i].kind == HIT_NAV && hits[i].arg == SKETCH) { nx = (hits[i].x + hits[i].w / 2 + 0.5f) / W; ny = (hits[i].y + hits[i].h / 2 + 0.5f) / H; }
             TouchEv e{}; e.kind = EV_DOWN; e.contact = 950; e.x[0] = nx; e.y[0] = ny;
             pushTouch(e); handleTouch(); assert(mode == SKETCH);
             const int tx = (int)(nx * W);
@@ -692,15 +692,85 @@ int main() {
         // Leaving by the Notes tab, pressed with the pen: the drawing is written straight away.
         frame({{140, 210}}); frame({});
         assert(sketchStale);
-        press(HIT_NAV, 0); assert(mode == NOTES && !sketchStale);
+        press(HIT_NAV, NOTES); assert(mode == NOTES && !sketchStale);
         handleTouch(); assert(!penMode);
 
         // With the reader off, the drawing stays on screen.
-        tapHit(HIT_NAV, 3); assert(mode == SKETCH);
+        tapHit(HIT_NAV, SKETCH); assert(mode == SKETCH);
         try { powerOff(); } catch (int) {}
         assert(mode == SKETCH);
         dump("32-draw-sleep-screen");
         sleepingRender = false;
+    }
+
+    // ---- Choosing what's on the tab bar and in the menu ----
+    {
+        post(handleStyle, R"({"nav":true})");
+        post(handleView, R"({"view":"todo"})"); updateDisplay();
+        auto has = [](uint8_t kind, int arg) {
+            render();
+            for (uint8_t i = 0; i < hitCount; i++)
+                if (hits[i].kind == kind && hits[i].arg == arg) return true;
+            return false;
+        };
+        auto tabCount = []() { render(); int n = 0; for (uint8_t i = 0; i < hitCount; i++) n += hits[i].kind == HIT_NAV; return n; };
+        // Out of the box: Notes, Tasks, Timer, Draw and Menu on the bar; settings in the menu.
+        assert(tabBits == TABS_DEFAULT && menuBits == MENU_DEFAULT && tabCount() == 5);
+        handleStatus();
+        assert(server.lastBody.indexOf(R"("tabs":["notes","tasks","timer","draw"])") > 0);
+        assert(server.lastBody.indexOf(R"("menu":["light","size","refresh","address","touchtest","off"])") > 0);
+
+        // On the reader: Menu > Edit, and tap names on and off. Each tap acts as the finger lands.
+        tapHit(HIT_NAV, MENU); assert(mode == MENU);
+        tapHit(HIT_MENU_EDIT, 0); assert(mode == MENUEDIT && isMenuScreen(mode));
+        dump("40-menu-edit");
+        tapHit(HIT_EDIT_TAB, MI_TIMER); tapHit(HIT_EDIT_TAB, MI_DRAW);
+        assert(!(tabBits >> MI_TIMER & 1) && !(tabBits >> MI_DRAW & 1) && tabCount() == 3);
+        assert(!has(HIT_NAV, TIMER) && !has(HIT_NAV, SKETCH) && has(HIT_NAV, MENU));
+        tapHit(HIT_EDIT_MENU, MI_TIMER); tapHit(HIT_EDIT_MENU, MI_TOUCH); tapHit(HIT_EDIT_MENU, MI_INFO);
+        assert((menuBits >> MI_TIMER & 1) && !(menuBits >> MI_TOUCH & 1) && !(menuBits >> MI_INFO & 1));
+        dump("41-menu-edit-changed");
+        tapHit(HIT_EDIT_DONE, 0); assert(mode == MENU);
+        assert(has(HIT_MENU, MI_TIMER) && !has(HIT_MENU, MI_TOUCH) && !has(HIT_MENU, MI_INFO) && !has(HIT_MENU, MI_DRAW));
+        dump("42-menu-chosen");
+        tapHit(HIT_MENU, MI_TIMER); assert(mode == TIMER);  // a view in the menu opens like a tab
+        // The tab bar is cleaner with fewer tabs.
+        goMode(TODO); dump("43-tab-bar-three");
+        // Kept across a restart, and shown to the page.
+        tabBits = TABS_DEFAULT; menuBits = MENU_DEFAULT; loadState();
+        assert(!(tabBits >> MI_TIMER & 1) && (menuBits >> MI_TIMER & 1) && !(menuBits >> MI_TOUCH & 1));
+        handleStatus();
+        assert(server.lastBody.indexOf(R"("tabs":["notes","tasks"])") > 0);
+        assert(server.lastBody.indexOf(R"("menu":["timer","light","size","refresh","off"])") > 0);
+
+        // A view on neither is out of the way: swipes skip it too.
+        post(handleStyle, R"({"menu":["light","size","refresh","off"]})");
+        assert(!viewReachable(MI_TIMER) && !(menuBits >> MI_TIMER & 1));
+        answer = ""; goMode(TODO);
+        InputManager::swipe = true; InputManager::sx = 0.8f; InputManager::sy = 0.5f; InputManager::ex = 0.2f; InputManager::ey = 0.5f;
+        handleTouch(); assert(mode == NOTES);  // Tasks -> (Timer skipped) -> Notes
+
+        // From the page: the whole list for each. Draw can't be dropped twice, unknown names are ignored.
+        post(handleStyle, R"({"tabs":["notes","draw","bogus"],"menu":["tasks","timer","off","off"]})");
+        assert(tabBits == (1 << MI_NOTES | 1 << MI_DRAW) && menuBits == (1 << MI_TASKS | 1 << MI_TIMER | 1 << MI_OFF));
+        assert(Preferences::store()["tabs"] == std::to_string(tabBits));
+        // An empty menu says how to fill it.
+        post(handleStyle, R"({"menu":[]})"); assert(menuBits == 0);
+        openMenu(); render(); assert(!has(HIT_MENU, MI_OFF) && has(HIT_MENU_EDIT, 0));
+        dump("44-menu-empty");
+        // With the tab bar hidden, its views come into the menu, so nothing is lost.
+        post(handleStyle, R"({"nav":false})");
+        assert(has(HIT_MENU, MI_NOTES) && has(HIT_MENU, MI_DRAW) && !has(HIT_MENU, MI_TASKS));
+        post(handleStyle, R"({"nav":true})");
+        closeMenu();
+        // Back to how it came.
+        post(handleStyle, R"({"tabs":["notes","tasks","timer","draw"],"menu":["light","size","refresh","address","touchtest","off"]})");
+        assert(tabBits == TABS_DEFAULT && menuBits == MENU_DEFAULT);
+        // No tab bar and everything in the menu: five across.
+        post(handleStyle, R"({"nav":false})"); openMenu();
+        { uint8_t items[MI_COUNT]; assert(menuItems(items) == 10); }
+        dump("45-menu-everything");
+        closeMenu(); post(handleStyle, R"({"nav":true})");
     }
 
     fprintf(stderr, "ALL CHECKS PASSED (refreshes=%d, full=%d, windows=%d)\n", display.refreshes, display.fullRefreshes,

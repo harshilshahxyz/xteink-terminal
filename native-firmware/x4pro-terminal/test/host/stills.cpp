@@ -62,6 +62,8 @@ int main() {
     post(handleTodosPost, R"([{"t":"Flash new firmware","d":true},{"t":"Test the battery indicator","d":false},{"t":"Post to r/xteink with the demo video and the weather clip","d":false},{"t":"Buy coffee beans","d":false}])");
     still("tasks");
     post(handleStyle, R"({"font":"sans"})");
+    goMode(TIMER);
+    still("timer-presets");
     post(handleTimer, R"({"action":"start","seconds":1500,"label":"Focus"})");
     fakeMs += 263000;  // 4 min 23 s in: 20:37 left
     still("timer");
@@ -69,6 +71,10 @@ int main() {
     post(handleLightPost, R"({"on":true,"brightness":55})");
     openMenu();
     still("menu");
+    setMode(MENUEDIT);
+    still("menu-edit");
+    openLight();
+    still("light");
     closeMenu();
     post(handleLightPost, R"({"on":false})");
 
