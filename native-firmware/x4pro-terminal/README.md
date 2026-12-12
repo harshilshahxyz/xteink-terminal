@@ -98,7 +98,7 @@ Tap **Draw** in the tab bar. Below the tool bar is paper: write or sketch on it 
 - **Tools:** **Pen** and **Eraser** switch what the pen does. **Undo** takes back the last stroke or Clear (up to 8 steps). **Clear** empties the page, and Undo brings it back.
 - **How quick:** each burst of ink goes to the panel as a window of just the rows the pen covered, while touch keeps being read in the background, so the line catches up with the pen a moment later. Strokes never cause a full-screen flash; the next view change, or the Right button, clears any ghosting.
 - **Kept on the reader:** the drawing is saved to the reader's storage a couple of seconds after you lift the pen (compressed, a few KB for a page of writing), when you leave Draw, and before it turns off. If the reader is off with Draw on screen, the drawing stays there, and it comes back to Draw when it wakes.
-- **On the page:** **Device → Drawing** has *Draw on the reader*, *Save as picture* (a PNG, black ink on white) and *Clear drawing*. `GET /sketch.bmp` returns the drawing as a 1-bit BMP; `POST /sketch` takes `{"clear":true}`, `{"undo":true}` or `{"open":true}`.
+- **On the page:** **Device → Drawing** has *Draw on the reader*, *Save as picture* (a PNG, black ink on white) and *Clear drawing*. `GET /sketch.bmp` returns the drawing as a 1-bit BMP; `POST /sketch` takes `{"clear":true}`, `{"undo":true}` or `{"open":true}`. `POST /sketch/stroke` takes a stroke drawn somewhere else, as `{"points":[x0,y0,x1,y1,...]}` in screen pixels (with `"erase":true` to rub out, and `"join":true` to carry on the stroke before it); the bolovaat iPhone app draws this way. `GET /status` says `"sketch":{"strokes":true}` on firmware that has it.
 
 ### How the screen refreshes
 
