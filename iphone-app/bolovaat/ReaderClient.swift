@@ -21,40 +21,33 @@ struct ReaderStatus: Decodable {
     /// How strongly the reader hears the Wi-Fi, in dBm. Closer to zero is stronger.
     let rssi: Double?
 
-    struct Note: Decodable {
-        /// The saved note on the reader's page; 0 when the page isn't saved yet.
+    struct Page: Decodable {
+        /// The reader's own saved note on its page; 0 when the page isn't one.
         let id: Int?
         /// Changes whenever the reader swaps its page for another note.
         let rev: Int?
-        let saved: Bool?
-        let count: Int?
     }
-    /// Saved-notes state. Absent on firmware that keeps a single note.
-    let note: Note?
+    /// What is on the reader's page. Absent on firmware that keeps a single note.
+    let note: Page?
+
+    struct Countdown: Decodable {
+        let active: Bool?
+        let running: Bool?
+        let finished: Bool?
+        let remainingMs: Double?
+        let totalMs: Double?
+    }
+    /// The reader's timer.
+    let timer: Countdown?
+
+    struct Sketch: Decodable {
+        /// Changes whenever the drawing changes.
+        let rev: Int?
+    }
+    /// The reader's drawing. Absent on firmware without Draw.
+    let sketch: Sketch?
     /// Changes whenever the reader's task list changes, from anywhere.
     let todosRev: Int?
-}
-
-/// One of the reader's saved notes, as GET /notes lists it.
-struct SavedNote: Decodable, Identifiable, Equatable {
-    let id: Int
-    /// The note's first line.
-    let title: String?
-    /// The start of the rest of it. Absent on the first saved-notes firmware.
-    let preview: String?
-    /// When it was last saved, seconds since 1970. 0 if the reader's clock wasn't set.
-    let updated: Double?
-    let chars: Int?
-}
-
-/// What GET /notes and the /notes/... commands answer with.
-struct SavedNotes: Decodable {
-    /// The saved note on the reader's page; 0 when the page isn't saved yet.
-    let current: Int?
-    let saved: Bool?
-    let rev: Int?
-    let max: Int?
-    let notes: [SavedNote]
 }
 
 /// One task, in the shape the reader's /todos uses: {"t": "Buy milk", "d": false}.
@@ -147,22 +140,39 @@ final class ReaderClient {
         try Self.check(response)
     }
 
-    // MARK: Saved notes
+    // MARK: Timer and drawing
 
-    func savedNotes() async throws -> SavedNotes {
-        let (data, response) = try await session.data(from: try url("/notes"))
-        try Self.check(response)
-        return try JSONDecoder().decode(SavedNotes.self, from: data)
-    }
-
-    /// POST /notes/save, /notes/new, /notes/open?id=3 or /notes/delete?id=3.
-    /// Each answers with the list as it now stands.
-    func notesCommand(_ path: String) async throws -> SavedNotes {
+    private func post(_ path: String, json: [String: Any]) async throws -> Data {
         var request = URLRequest(url: try url(path))
         request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: json)
         let (data, response) = try await session.data(for: request)
         try Self.check(response)
-        return try JSONDecoder().decode(SavedNotes.self, from: data)
+        return data
+    }
+
+    /// POST /timer: "start" (with seconds), "pause", "resume", "add" (with
+    /// seconds) or "cancel". The reader answers with its status.
+    func timer(_ action: String, seconds: Int? = nil) async throws -> ReaderStatus {
+        var body: [String: Any] = ["action": action]
+        if let seconds {
+            body["seconds"] = seconds
+        }
+        let data = try await post("/timer", json: body)
+        return try JSONDecoder().decode(ReaderStatus.self, from: data)
+    }
+
+    /// POST /sketch: "clear", "undo" or "open" (shows Draw on the reader).
+    func sketch(_ command: String) async throws {
+        _ = try await post("/sketch", json: [command: true])
+    }
+
+    /// GET /sketch.bmp: the reader's drawing, black on white, 800 by 480.
+    func sketchImage() async throws -> Data {
+        let (data, response) = try await session.data(from: try url("/sketch.bmp"))
+        try Self.check(response)
+        return data
     }
 
     // MARK: Tasks

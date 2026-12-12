@@ -1,4 +1,5 @@
 import Foundation
+import FoundationModels
 import SwiftUI
 
 /// Decides when a half-finished phrase is worth a screen update on the reader:
@@ -87,11 +88,224 @@ final class LevelMeter: ObservableObject {
     }
 }
 
-/// The one note this app edits, and its link to the reader.
+/// One note in the phone's own list.
+struct Note: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var text: String
+    /// The folder it is filed in; nil for none.
+    var folder: String?
+    /// A short title, written by the phone or typed. nil until there is one.
+    var heading: String?
+    /// The text as it was before the last tidy-up.
+    var original: String?
+    var created = Date()
+    var modified = Date()
+
+    /// The note's title if it has one, and otherwise its first line with
+    /// anything on it.
+    var title: String {
+        if let heading, !heading.isEmpty { return heading }
+        for line in text.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return ""
+    }
+
+    /// What follows the title, as one line.
+    var preview: String {
+        let lines = text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        if let heading, !heading.isEmpty { return lines.joined(separator: " ") }
+        return lines.dropFirst().joined(separator: " ")
+    }
+}
+
+/// Keeps the notes in one file in the app's own folder on the iPhone.
+enum NoteStore {
+    private static var folder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    }
+
+    private static var file: URL { folder.appendingPathComponent("notes.json") }
+
+    /// nil when nothing has been saved yet.
+    static func load() -> [Note]? {
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        if let notes = try? JSONDecoder().decode([Note].self, from: data) {
+            return notes
+        }
+        // A file that can't be read is set aside, never written over.
+        let aside = folder.appendingPathComponent("notes-unreadable.json")
+        try? FileManager.default.removeItem(at: aside)
+        try? FileManager.default.moveItem(at: file, to: aside)
+        return nil
+    }
+
+    static func save(_ notes: [Note]) {
+        guard let data = try? JSONEncoder().encode(notes) else { return }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? data.write(to: file, options: .atomic)
+    }
+}
+
+/// A note as a file to send somewhere else: Markdown or plain text.
+enum NoteFile {
+    /// A file name made from the note's first words.
+    static func name(for text: String, ext: String) -> String {
+        let title = Note(text: text).title
+        let kept = title.unicodeScalars.map { scalar -> Character in
+            CharacterSet.alphanumerics.contains(scalar) || scalar == "-" || scalar == "_"
+                ? Character(scalar) : " "
+        }
+        let words = String(kept).split(separator: " ").prefix(6).joined(separator: " ")
+        let stem = String(words.prefix(48)).trimmingCharacters(in: .whitespaces)
+        return (stem.isEmpty ? "Note" : stem) + "." + ext
+    }
+
+    /// Writes every note as a Markdown file into one temporary folder. Notes
+    /// with the same first words get a number after the name.
+    static func writeAll(_ notes: [Note]) -> [URL] {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("SendAll", isDirectory: true)
+        try? FileManager.default.removeItem(at: folder)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var used = Set<String>()
+        var urls: [URL] = []
+        for note in notes {
+            let base = name(for: note.title, ext: "md")
+            var file = base
+            var number = 2
+            while used.contains(file.lowercased()) {
+                file = String(base.dropLast(3)) + " \(number).md"
+                number += 1
+            }
+            used.insert(file.lowercased())
+            let url = folder.appendingPathComponent(file)
+            let body = note.text.hasSuffix("\n") ? note.text : note.text + "\n"
+            if (try? body.write(to: url, atomically: true, encoding: .utf8)) != nil {
+                urls.append(url)
+            }
+        }
+        return urls
+    }
+
+    /// Writes the note into the temporary folder and says where it is.
+    static func write(_ text: String, ext: String) -> URL? {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Send", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent(name(for: text, ext: ext))
+        let body = text.hasSuffix("\n") ? text : text + "\n"
+        do {
+            try body.write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            return nil
+        }
+    }
+}
+
+/// A title the phone's language model writes for a note.
+@Generable
+struct WrittenTitle {
+    @Guide(description: "A title of two to six words for the note, with no quotation marks and no full stop")
+    var title: String
+}
+
+/// The to-dos the phone's language model finds in a note.
+@Generable
+struct WrittenTasks {
+    @Guide(description: "Each thing the note says to do, as a short instruction that starts with a verb. Empty when the note has nothing to do.")
+    var tasks: [String]
+}
+
+/// Writing help from the language model built into the iPhone. The note never
+/// leaves the phone. Only iPhones that run Apple Intelligence have the model,
+/// so everything here is offered only when `isAvailable` says so.
+enum Scribe {
+    /// The ways a note can be tidied.
+    enum Style: String, CaseIterable, Identifiable {
+        case structured = "Structured note"
+        case clean = "Clean up"
+        case list = "Bullet points"
+        case summary = "Summary"
+
+        var id: String { rawValue }
+
+        var symbol: String {
+            switch self {
+            case .structured: return "text.justify.left"
+            case .clean: return "wand.and.stars"
+            case .list: return "list.bullet"
+            case .summary: return "text.quote"
+            }
+        }
+
+        var instructions: String {
+            let rules = " Keep every fact, name, number and date. Do not add anything that is not in the note. Reply with the note only, with nothing before or after it."
+            switch self {
+            case .structured:
+                return "You tidy dictated notes. Rewrite the note you are given as a clear, organised note in Markdown: a short heading that starts with ## for each topic, and bullet points that start with a dash where they help." + rules
+            case .clean:
+                return "You tidy dictated notes. Rewrite the note you are given in clear sentences and short paragraphs. Fix grammar and punctuation, and take out filler words and repeats, but keep the speaker's own words and meaning." + rules
+            case .list:
+                return "You tidy dictated notes. Rewrite the note you are given as a list of short bullet points, each on its own line and starting with a dash." + rules
+            case .summary:
+                return "You tidy dictated notes. Summarise the note you are given in two or three plain sentences." + rules
+            }
+        }
+    }
+
+    enum Problem: Error {
+        case tooLong
+    }
+
+    /// The model works on one screenful or so at a time.
+    static let longest = 6000
+
+    static var isAvailable: Bool {
+        if case .available = SystemLanguageModel.default.availability {
+            return true
+        }
+        return false
+    }
+
+    static func tidy(_ text: String, style: Style) async throws -> String {
+        guard text.count <= longest else { throw Problem.tooLong }
+        let session = LanguageModelSession(instructions: style.instructions)
+        let response = try await session.respond(to: text)
+        return response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func title(for text: String) async throws -> String {
+        let session = LanguageModelSession(instructions: "You name notes. Give the note you are shown a short, plain title that says what it is about.")
+        let response = try await session.respond(to: String(text.prefix(1500)), generating: WrittenTitle.self)
+        return response.content.title
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'.")))
+    }
+
+    static func tasks(in text: String) async throws -> [String] {
+        guard text.count <= longest else { throw Problem.tooLong }
+        let session = LanguageModelSession(instructions: "You find to-dos in notes. List only the things the note says to do. Do not invent any.")
+        let response = try await session.respond(to: text, generating: WrittenTasks.self)
+        return response.content.tasks
+    }
+
+    /// What to tell the person when the model could not do it.
+    static func message(for error: Error?) -> String {
+        if error is Problem {
+            return "This note is too long for the iPhone to tidy in one go. Try it on a shorter note."
+        }
+        return "The iPhone couldn't do that just now. Try again in a moment."
+    }
+}
+
+/// The notes on this iPhone, the one on the page, and its link to the reader.
 ///
-/// The note lives on the phone (saved between launches) and is mirrored to the
-/// reader's Notes screen. Every change, typed or spoken, sends the whole note
-/// again, exactly as the reader's control page does.
+/// Notes live on the phone (saved between launches). The one on the page is
+/// mirrored to the reader's Notes screen: every change, typed or spoken, sends
+/// the whole note again, exactly as the reader's control page does. Opening
+/// another note sends that one.
 @MainActor
 final class NoteModel: ObservableObject {
     enum Link: Equatable {
@@ -109,10 +323,21 @@ final class NoteModel: ObservableObject {
         case noWiFi
     }
 
-    /// Settled text: typed, or finished phrases from dictation.
+    /// The note on the page. Settled text: typed, or finished phrases from dictation.
     @Published var note: String = "" {
         didSet { noteChanged(from: oldValue) }
     }
+    /// Every note on this iPhone, in no particular order. `note` is the text
+    /// of the one whose id is `currentID`.
+    @Published private(set) var notes: [Note] = []
+    @Published private(set) var currentID = UUID()
+    /// True on an iPhone that has the built-in language model, so the note
+    /// can be tidied, titled and searched for to-dos without leaving the phone.
+    @Published private(set) var hasScribe = false
+    /// True while the phone is rewriting the note or looking for to-dos.
+    @Published private(set) var scribeBusy = false
+    /// To-dos found in the note, waiting for a yes before they join the tasks.
+    @Published var foundTasks: [String]?
     /// The phrase dictation is still working out. Not part of `note` yet.
     @Published var partial: String = ""
     @Published var host: String = "x4pro.local"
@@ -140,15 +365,6 @@ final class NoteModel: ObservableObject {
     /// True while the last dictated phrase can still be taken back.
     @Published private(set) var canUndo = false
 
-    /// True when the reader's firmware keeps more than one note.
-    @Published private(set) var readerKeepsNotes = false
-    /// The reader's saved notes, newest first.
-    @Published private(set) var savedNotes: [SavedNote] = []
-    /// The saved note on the reader's page; 0 when the page isn't saved yet.
-    @Published private(set) var currentSavedID = 0
-    /// True when the page is a saved note and its saved copy is up to date.
-    @Published private(set) var noteIsSaved = false
-
     /// The task list, shared with the reader's Tasks screen.
     @Published var tasks: [ReaderTask] = [] {
         didSet { tasksChanged(from: oldValue) }
@@ -168,7 +384,8 @@ final class NoteModel: ObservableObject {
 
     private enum Keys {
         static let host = "readerHost"
-        static let note = "note"
+        static let note = "note"            // the single note of versions before 1.2
+        static let currentNote = "currentNote"
         static let seenReader = "seenReader"
         static let corrections = "corrections"
         static let tasks = "tasks"
@@ -191,7 +408,10 @@ final class NoteModel: ObservableObject {
     private var readerDrawsAccents = false  // from GET /status; false on older firmware
     private var searchTask: Task<Void, Never>?
     private var readerNoteRev: Int?     // the reader's note.rev, as last seen
-    private var readerNotesMark: String?    // id, rev, saved and count from /status, as last seen
+    private var saveTask: Task<Void, Never>?    // a write of the notes file, a moment from now
+    private var titling = false         // the phone is writing a title for a note
+    private var freshPage = false       // the next send puts a different note on the reader's page
+    private var freshPageStamp = 0      // goes up each time that is asked for
     private var readerTodosRev: Int?        // the reader's todosRev, as last seen
     private var loadingTasks = false        // true while tasks are being set from storage or the reader
     private var pushingTasks = false
@@ -207,8 +427,22 @@ final class NoteModel: ObservableObject {
             client = ReaderClient(host: saved)
         }
         hasSeenReader = defaults.bool(forKey: Keys.seenReader)
+        var stored = NoteStore.load() ?? []
+        if stored.isEmpty {
+            // The first run with a list of notes: the one note this app used
+            // to keep becomes the first of them.
+            stored = [Note(text: defaults.string(forKey: Keys.note) ?? "")]
+            NoteStore.save(stored)
+        }
+        let last = defaults.string(forKey: Keys.currentNote).flatMap { UUID(uuidString: $0) }
+        let open = stored.first { $0.id == last }
+            ?? stored.max { $0.modified < $1.modified }
+            ?? stored[0]
+        notes = stored
+        currentID = open.id
+        hasScribe = Scribe.isAvailable
         loading = true
-        note = defaults.string(forKey: Keys.note) ?? ""
+        note = open.text
         loading = false
         if let data = defaults.data(forKey: Keys.corrections),
            let saved = try? JSONDecoder().decode([Correction].self, from: data) {
@@ -297,27 +531,22 @@ final class NoteModel: ObservableObject {
             readerAddress = status.ip
             readerSignal = status.rssi.map { Int($0.rounded()) }
             readerDrawsAccents = status.accents == true
-            // The reader swapped its page for another note (its + button, or a
-            // saved note's tile). Take the reader's page, or the next words
-            // from this phone would write the old note over the new one.
+            // The reader swapped its page for another note (its + button, or
+            // one of its saved notes). Follow it, or the next words from this
+            // phone would write the open note over the reader's.
             let rev = status.note?.rev
             let swapped = wasConnected && rev != nil && readerNoteRev != nil && rev != readerNoteRev
             readerNoteRev = rev
             if swapped && micState == .idle && !unsent && previousVersion == noteVersion {
-                await loadFromReader()
+                await followReader()
             }
 
+            // The reader's timer, and its drawing while the Draw tab is showing.
             guard self.client === client else { return }
-            // Saved notes: refresh the list whenever the reader says anything about them changed.
-            readerKeepsNotes = status.note != nil
-            currentSavedID = status.note?.id ?? 0
-            noteIsSaved = !unsent && previousVersion == noteVersion && status.note?.saved == true
-            if let n = status.note {
-                let mark = "\(n.id ?? 0)-\(n.rev ?? 0)-\(n.saved ?? false)-\(n.count ?? 0)"
-                if mark != readerNotesMark {
-                    readerNotesMark = mark
-                    await loadSavedNotes()
-                }
+            takeTimer(status.timer)
+            sketchRev = status.sketch?.rev
+            if watchingSketch && sketchRev != shownSketchRev {
+                await loadSketch()
             }
 
             // Tasks: send what the reader doesn't have yet; otherwise take the
@@ -338,9 +567,13 @@ final class NoteModel: ObservableObject {
             }
             if !wasConnected {
                 if unsent {
-                    push()                      // the reader missed something while it was away
+                    // The reader missed something while it was away, and may
+                    // have put a saved note of its own on the page since.
+                    wantFreshPage()
+                    push()
                 } else if note.isEmpty && previousVersion == noteVersion && micState == .idle {
-                    await loadFromReader()      // start from what the reader already has
+                    // Start from what the reader has, if this phone doesn't have it yet.
+                    await followReader(unknownOnly: true)
                 }
             }
         } catch {
@@ -445,15 +678,17 @@ final class NoteModel: ObservableObject {
         defaults.set(cleaned, forKey: Keys.host)
         client = ReaderClient(host: cleaned)
         readerNoteRev = nil
-        readerNotesMark = nil
-        savedNotes = []
+        timerState = .none
+        sketch = nil
+        sketchRev = nil
+        shownSketchRev = nil
         tasksSyncedAt = nil
         taskSyncFailed = false
         link = .checking
         Task { await refresh() }
     }
 
-    /// Replaces the note on the phone with the one saved on the reader.
+    /// Replaces the note on the page with what the reader is showing.
     func loadFromReader() async {
         let client = self.client
         let version = noteVersion
@@ -471,7 +706,7 @@ final class NoteModel: ObservableObject {
         }
     }
 
-    /// Clears the note here and on the reader.
+    /// Empties the note on the page, here and on the reader.
     func clear() {
         partial = ""
         if note.isEmpty {
@@ -499,8 +734,11 @@ final class NoteModel: ObservableObject {
         }
     }
 
-    /// Called when the app leaves the foreground. v1 doesn't listen in the background.
+    /// Called when the app leaves the foreground, and when the Notes screen is
+    /// left. v1 doesn't listen in the background.
     func pause(cancelPreparation: Bool = false) {
+        saveNow()
+        titleIfNeeded(currentID)
         if cancelPreparation && micState == .preparing {
             dictation.cancelStart()
         } else if micState == .listening {
@@ -553,69 +791,434 @@ final class NoteModel: ObservableObject {
         note = last.before
     }
 
-    // MARK: Saved notes
+    // MARK: Notes on this iPhone
 
-    private func loadSavedNotes() async {
-        let client = self.client
-        if let list = try? await client.savedNotes(), client === self.client {
-            take(list)
+    /// Newest first.
+    var notesByDate: [Note] {
+        notes.sorted { $0.modified > $1.modified }
+    }
+
+    /// The folders in use, A to Z. A folder lasts as long as a note is in it.
+    var folders: [String] {
+        Set(notes.compactMap(\.folder)).sorted {
+            $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
         }
     }
 
-    private func take(_ list: SavedNotes) {
-        savedNotes = list.notes
-        currentSavedID = list.current ?? 0
-        noteIsSaved = !unsent && list.saved == true
-        if let rev = list.rev {
-            readerNoteRev = rev     // a swap this phone asked for is not news
-        }
+    /// The folder of the note on the page.
+    var currentFolder: String? {
+        notes.first { $0.id == currentID }?.folder
     }
 
-    /// Waits until the reader has the latest words, so that it keeps or swaps
-    /// the right page.
-    private func settle() async -> Bool {
-        if unsent && !sending && isConnected { push() }
-        for _ in 0..<40 where sending || pending != nil {
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        // Never swap pages if the write failed or timed out.
-        return !unsent && isConnected && micState == .idle
-    }
-
-    private func notesCommand(_ path: String, reload: Bool) {
-        Task { [weak self] in
-            guard let self else { return }
-            let client = self.client
-            guard await self.settle(), self.client === client else {
-                self.problem = "Your note is still on this iPhone. Wait for the reader to sync and try again."
-                return
+    /// The notes that hold every word of `query`, in `folder` if one is given.
+    func notes(matching query: String, in folder: String?) -> [Note] {
+        let words = query.split(whereSeparator: \.isWhitespace)
+        return notesByDate.filter { item in
+            if let folder, item.folder != folder { return false }
+            return words.allSatisfy { word in
+                item.text.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil
             }
-            let version = self.noteVersion
-            do {
-                let list = try await client.notesCommand(path)
-                guard self.client === client else { return }
-                self.take(list)
-                if reload && version == self.noteVersion {
-                    await self.loadFromReader()
+        }
+    }
+
+    /// Starts a blank note and puts it on the page. A note with nothing in it
+    /// is used again instead of adding another.
+    func newNote(in folder: String? = nil) {
+        guard micState == .idle else { return }
+        startBlank(in: folder, send: true)
+    }
+
+    /// Puts another note on the page, and on the reader.
+    func openNote(_ id: UUID) {
+        guard micState == .idle, id != currentID,
+              let found = notes.first(where: { $0.id == id }) else { return }
+        dropCurrentIfEmpty()
+        show(found, send: true)
+    }
+
+    func deleteNote(_ id: UUID) {
+        guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
+        guard id == currentID else {
+            notes.remove(at: index)
+            scheduleSave()
+            return
+        }
+        guard micState == .idle else { return }
+        notes.remove(at: index)
+        if let next = notesByDate.first {
+            show(next, send: true)
+        } else {
+            let blank = Note(text: "")
+            notes = [blank]
+            show(blank, send: true)
+        }
+    }
+
+    /// Files a note in a folder; nil or an empty name takes it out of its folder.
+    func move(_ id: UUID, to folder: String?) {
+        guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
+        let name = folder?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        notes[index].folder = name.isEmpty ? nil : name
+        scheduleSave()
+    }
+
+    /// Writes the notes file now. Called when the app leaves the foreground.
+    func saveNow() {
+        saveTask?.cancel()
+        saveTask = nil
+        NoteStore.save(notes)
+    }
+
+    /// Writes the notes file a moment from now, so a run of changes is one write.
+    private func scheduleSave() {
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            self?.saveNow()
+        }
+    }
+
+    /// The page's text goes into the list.
+    private func keepCurrent() {
+        guard let index = notes.firstIndex(where: { $0.id == currentID }),
+              notes[index].text != note else { return }
+        notes[index].text = note
+        notes[index].modified = Date()
+        scheduleSave()
+    }
+
+    /// A note that was started and left empty doesn't stay in the list.
+    private func dropCurrentIfEmpty() {
+        guard note.isEmpty, notes.count > 1 else { return }
+        notes.removeAll { $0.id == currentID }
+    }
+
+    private func startBlank(in folder: String? = nil, send: Bool) {
+        if note.isEmpty {
+            if let folder, let index = notes.firstIndex(where: { $0.id == currentID }) {
+                notes[index].folder = folder
+                scheduleSave()
+            }
+            return
+        }
+        let blank = Note(text: "", folder: folder)
+        notes.append(blank)
+        show(blank, send: send)
+    }
+
+    /// Puts a note on the page. With `send` the reader gets it too; without,
+    /// the reader already has it.
+    private func show(_ item: Note, send: Bool) {
+        titleIfNeeded(currentID)    // the note being left gets its title
+        partial = ""
+        lastPhrase = nil
+        canUndo = false
+        currentID = item.id
+        defaults.set(item.id.uuidString, forKey: Keys.currentNote)
+        if note != item.text {
+            if send { wantFreshPage() }
+            loading = !send
+            note = item.text
+            loading = false
+        }
+        scheduleSave()
+    }
+
+    /// The reader has a different note on its page: one started or opened on
+    /// the reader itself. The phone follows without losing the note it had
+    /// open. It opens its own copy if it has one, and otherwise adds the
+    /// reader's as a new note. With `unknownOnly`, a note this phone already
+    /// has is left where it is.
+    private func followReader(unknownOnly: Bool = false) async {
+        let client = self.client
+        let version = noteVersion
+        guard let fetched = try? await client.note() else { return }
+        // Don't act on a delayed answer once there is newer typing or dictation.
+        guard client === self.client, version == noteVersion, micState == .idle, !unsent else { return }
+        let page = fetched.trimmingCharacters(in: .whitespacesAndNewlines)
+        if page == asOnReader(note) { return }
+        if page.isEmpty {
+            if !unknownOnly { startBlank(send: false) }
+            return
+        }
+        if let match = notes.first(where: { asOnReader($0.text) == page }) {
+            if !unknownOnly {
+                dropCurrentIfEmpty()
+                show(match, send: false)
+            }
+            return
+        }
+        if note.isEmpty {
+            loading = true
+            note = fetched
+            loading = false
+        } else {
+            let added = Note(text: fetched)
+            notes.append(added)
+            show(added, send: false)
+        }
+    }
+
+    /// A note as the reader holds it: shaped for its fonts, and only the end
+    /// of a long one.
+    private func asOnReader(_ text: String) -> String {
+        let shaped = ReaderText.forReader(text, accents: readerDrawsAccents)
+        return ReaderText.tail(shaped, maxCount: ReaderClient.maxNoteCharacters)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: The reader's timer and drawing
+
+    /// The reader's timer, as last heard.
+    enum TimerState: Equatable {
+        case none
+        case running(ends: Date)
+        case paused(remaining: TimeInterval)
+        case finished
+    }
+
+    @Published private(set) var timerState: TimerState = .none
+    /// The reader's drawing, once the Draw tab has asked for it.
+    @Published private(set) var sketch: UIImage?
+
+    private var watchingSketch = false
+    private var sketchRev: Int?         // the reader's sketch.rev, as last seen
+    private var shownSketchRev: Int?    // the rev of the drawing in `sketch`
+
+    private func takeTimer(_ heard: ReaderStatus.Countdown?) {
+        var next = TimerState.none
+        if let heard, heard.active == true {
+            let remaining = max(0, (heard.remainingMs ?? 0) / 1000)
+            if heard.finished == true {
+                next = .finished
+            } else if heard.running == true {
+                let ends = Date().addingTimeInterval(remaining)
+                // The same countdown heard again keeps its end, so the clock doesn't jump.
+                if case .running(let old) = timerState, abs(old.timeIntervalSince(ends)) < 2 {
+                    next = timerState
+                } else {
+                    next = .running(ends: ends)
                 }
-            } catch ReaderError.http(507) {
-                self.problem = "The reader's saved notes are full. Delete one to make room."
-            } catch {
+            } else {
+                next = .paused(remaining: remaining)
+            }
+        }
+        if next != timerState {
+            timerState = next
+        }
+    }
+
+    /// Tells the reader's timer what to do: "start" (with seconds), "pause",
+    /// "resume", "add" (with seconds) or "cancel".
+    func timer(_ action: String, seconds: Int? = nil) {
+        guard isConnected else { return }
+        let client = self.client
+        Task { [weak self] in
+            let status = try? await client.timer(action, seconds: seconds)
+            guard let self, self.client === client else { return }
+            if let status {
+                self.takeTimer(status.timer)
+            } else {
                 self.problem = "The reader didn't answer. Check it is on and try again."
             }
         }
     }
 
-    /// Keeps the note in the reader's saved notes.
-    func saveNote() { notesCommand("/notes/save", reload: false) }
+    /// The Draw tab is showing, or has gone: the reader's drawing is kept up
+    /// to date only while it is.
+    func watchSketch(_ on: Bool) {
+        watchingSketch = on
+        if on {
+            Task { await loadSketch() }
+        }
+    }
 
-    /// Keeps the note, then starts a blank one.
-    func newNote() { notesCommand("/notes/new", reload: true) }
+    private func loadSketch() async {
+        guard isConnected else { return }
+        let client = self.client
+        let rev = sketchRev
+        guard let data = try? await client.sketchImage(), client === self.client,
+              let image = UIImage(data: data) else { return }
+        sketch = image
+        shownSketchRev = rev
+    }
 
-    /// Keeps the note, then opens a saved one to carry on with.
-    func openSavedNote(_ id: Int) { notesCommand("/notes/open?id=\(id)", reload: true) }
+    /// "clear", "undo" or "open" (show Draw on the reader's screen).
+    func sketchCommand(_ command: String) {
+        guard isConnected else { return }
+        let client = self.client
+        Task { [weak self] in
+            try? await client.sketch(command)
+            guard let self, self.client === client else { return }
+            await self.loadSketch()
+        }
+    }
 
-    func deleteSavedNote(_ id: Int) { notesCommand("/notes/delete?id=\(id)", reload: id == currentSavedID) }
+    // MARK: Writing help
+
+    /// The title written or typed for the note on the page, if it has one.
+    var currentHeading: String? {
+        notes.first { $0.id == currentID }?.heading
+    }
+
+    /// The note on the page as it was before the last tidy-up.
+    var currentOriginal: String? {
+        notes.first { $0.id == currentID }?.original
+    }
+
+    /// Looks again at whether this iPhone has the language model.
+    func checkScribe() {
+        let has = Scribe.isAvailable
+        if has != hasScribe { hasScribe = has }
+    }
+
+    /// Rewrites the note on the page. The text it replaces is kept as the original.
+    func tidy(_ style: Scribe.Style) {
+        guard micState == .idle, !scribeBusy, !note.isEmpty else { return }
+        let id = currentID
+        let before = note
+        scribeBusy = true
+        Task { [weak self] in
+            var result: String?
+            var failure: Error?
+            do {
+                result = try await Scribe.tidy(before, style: style)
+            } catch {
+                failure = error
+            }
+            guard let self else { return }
+            self.scribeBusy = false
+            // The note moved on while the phone was thinking.
+            guard self.currentID == id, self.note == before else { return }
+            guard let result, !result.isEmpty else {
+                self.problem = Scribe.message(for: failure)
+                return
+            }
+            if let index = self.notes.firstIndex(where: { $0.id == id }) {
+                self.notes[index].original = before
+            }
+            self.note = result      // didSet keeps it and sends it to the reader
+            self.titleIfNeeded(id)
+        }
+    }
+
+    /// Puts back the text from before the last tidy-up.
+    func restoreOriginal() {
+        guard micState == .idle,
+              let index = notes.firstIndex(where: { $0.id == currentID }),
+              let original = notes[index].original else { return }
+        notes[index].original = nil
+        note = original
+        scheduleSave()
+    }
+
+    /// Looks for to-dos in the note on the page. What it finds waits in
+    /// `foundTasks` for a yes.
+    func findTasks() {
+        guard !scribeBusy, !note.isEmpty else { return }
+        let text = note
+        scribeBusy = true
+        Task { [weak self] in
+            var found: [String] = []
+            var failure: Error?
+            do {
+                found = try await Scribe.tasks(in: text)
+            } catch {
+                failure = error
+            }
+            guard let self else { return }
+            self.scribeBusy = false
+            if let failure {
+                self.problem = Scribe.message(for: failure)
+                return
+            }
+            var seen = Set(self.tasks.map { $0.t.lowercased() })
+            var fresh: [String] = []
+            for item in found {
+                let task = item.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !task.isEmpty, seen.insert(task.lowercased()).inserted {
+                    fresh.append(task)
+                }
+            }
+            if fresh.isEmpty {
+                self.problem = "No new to-dos found in this note."
+            } else {
+                self.foundTasks = fresh
+            }
+        }
+    }
+
+    /// Adds the chosen to-dos to the task list, and so to the reader.
+    func addFound(_ chosen: [String]) {
+        for item in chosen {
+            addTask(item)
+        }
+        foundTasks = nil
+    }
+
+    /// Sets a note's title; an empty one goes back to its first line.
+    func rename(_ id: UUID, to title: String) {
+        guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        notes[index].heading = trimmed.isEmpty ? nil : trimmed
+        scheduleSave()
+    }
+
+    /// Has the phone write a short title for a note that has enough in it to
+    /// name and no title yet. One note at a time.
+    private func titleIfNeeded(_ id: UUID) {
+        guard hasScribe, !titling,
+              let item = notes.first(where: { $0.id == id }), item.heading == nil,
+              item.text.split(whereSeparator: \.isWhitespace).count >= 12 else { return }
+        titling = true
+        let text = item.text
+        Task { [weak self] in
+            let title = try? await Scribe.title(for: text)
+            guard let self else { return }
+            self.titling = false
+            guard let title, !title.isEmpty,
+                  let index = self.notes.firstIndex(where: { $0.id == id }),
+                  self.notes[index].heading == nil else { return }
+            self.notes[index].heading = title
+            self.scheduleSave()
+        }
+    }
+
+    // MARK: In and out
+
+    /// From the Action Button, Siri or the Shortcuts app: a fresh note, listening.
+    func startCapture() {
+        guard micState == .idle else { return }
+        newNote()
+        toggleMic()
+    }
+
+    /// Brings text and Markdown files in as notes, and says how many came in.
+    func importFiles(_ urls: [URL], into folder: String?) -> Int {
+        var count = 0
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+            }
+            guard let data = try? Data(contentsOf: url), data.count <= 1_000_000 else { continue }
+            let text = String(decoding: data, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            notes.append(Note(text: text, folder: folder))
+            count += 1
+        }
+        if count > 0 {
+            saveNow()
+        }
+        return count
+    }
+
+    /// Every note as a Markdown file, ready for the share sheet.
+    func exportAll() -> [URL] {
+        NoteFile.writeAll(notes.filter { !$0.text.isEmpty })
+    }
 
     // MARK: Tasks
 
@@ -744,7 +1347,7 @@ final class NoteModel: ObservableObject {
             lastPhrase = nil
         }
         canUndo = lastPhrase != nil
-        defaults.set(note, forKey: Keys.note)
+        keepCurrent()
         if !loading {
             push()
         }
@@ -761,11 +1364,16 @@ final class NoteModel: ObservableObject {
         return last.isWhitespace ? head + phrase : head + " " + phrase
     }
 
+    /// Asks for the next send to start on a page of its own on the reader.
+    private func wantFreshPage() {
+        freshPage = true
+        freshPageStamp += 1
+    }
+
     /// Newest text wins: one request at a time, and anything that changes while
     /// a request is in flight replaces whatever was waiting.
     private func push() {
         if !unsent { unsent = true }
-        if noteIsSaved { noteIsSaved = false }
         guard isConnected || sending else { return }
         pending = textForReader
         if !sending {
@@ -783,9 +1391,18 @@ final class NoteModel: ObservableObject {
         sending = true
         let client = self.client
         let accents = readerDrawsAccents
+        let fresh = freshPage && !text.isEmpty
+        let stamp = freshPageStamp
         Task { [weak self] in
             var failure: Error?
             do {
+                // Another note is about to go on the reader's page. If that
+                // page is one of the reader's saved notes, the reader would
+                // save this note over it a few seconds later. An empty page
+                // makes the reader let go of the saved note first.
+                if fresh, let status = try? await client.status(), (status.note?.id ?? 0) != 0 {
+                    try await client.setNote("", accents: accents)
+                }
                 try await client.setNote(text, accents: accents)
             } catch {
                 failure = error
@@ -798,6 +1415,7 @@ final class NoteModel: ObservableObject {
                 return
             }
             if failure == nil {
+                if self.freshPageStamp == stamp { self.freshPage = false }
                 if self.pending == nil {
                     self.unsent = false
                 } else {

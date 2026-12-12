@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// The app's colours, taken from the drawing on bolovaat.com: a pale blush
 /// page, charcoal ink, and beads in clay, sage and ivory. Each one has a
@@ -170,27 +171,66 @@ struct ContentView: View {
     @State private var showSettings = false
     @State private var showReader = false
     @State private var showAllNotes = false
+    @State private var filing: Filing?
+    @State private var sharing: Shared?
+    @State private var showOriginal = false
+    @State private var tab = 0
 
     var body: some View {
-        TabView {
+        TabView(selection: $tab) {
             notesTab
                 .tabItem { Label("Notes", systemImage: "note.text") }
+                .tag(0)
             TasksView(model: model)
                 .tabItem { Label("Tasks", systemImage: "checklist") }
+                .tag(1)
+            TimerView(model: model)
+                .tabItem { Label("Timer", systemImage: "timer") }
+                .tag(2)
+            DrawView(model: model)
+                .tabItem { Label("Draw", systemImage: "scribble") }
+                .tag(3)
         }
         .tint(Brand.accent)
         .task {
             await model.run()
         }
+        .onAppear {
+            capture()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: QuickCapture.asked)) { _ in
+            capture()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
                 model.pause(cancelPreparation: phase == .background)
+            } else {
+                model.checkScribe()
+                capture()
             }
         }
         .onChange(of: model.micState) { _, state in
             copied = false
             // Keep the screen on while listening.
             UIApplication.shared.isIdleTimerDisabled = (state == .listening)
+        }
+    }
+
+    /// "Start a note" was asked for from outside the app: go to the Notes
+    /// screen, start a fresh note and listen. It waits until the app is in
+    /// front, because the mic can't start before that.
+    private func capture() {
+        guard QuickCapture.pending, scenePhase == .active else { return }
+        QuickCapture.pending = false
+        showSettings = false
+        showReader = false
+        showAllNotes = false
+        editing = false
+        tab = 0
+        Task {
+            // Give the Notes screen a moment to come back to the front.
+            try? await Task.sleep(for: .milliseconds(400))
+            model.startCapture()
         }
     }
 
@@ -239,68 +279,84 @@ struct ContentView: View {
                 ReaderSetupView(model: model)
             }
             .navigationDestination(isPresented: $showAllNotes) {
-                SavedNotesView(model: model)
+                NotesListView(model: model)
+            }
+            .sheet(item: $filing) { target in
+                FolderPicker(folders: model.folders, current: target.folder) { name in
+                    model.move(target.id, to: name)
+                }
+            }
+            .sheet(item: $sharing) { shared in
+                ActivityView(items: shared.items)
+                    .presentationDetents([.medium, .large])
+                    .ignoresSafeArea()
+            }
+            .sheet(isPresented: $showOriginal) {
+                OriginalView(text: model.currentOriginal ?? "") {
+                    model.restoreOriginal()
+                }
+            }
+            .sheet(isPresented: Binding(
+                get: { model.foundTasks != nil },
+                set: { if !$0 { model.foundTasks = nil } }
+            )) {
+                FoundTasksView(found: model.foundTasks ?? []) { chosen in
+                    model.addFound(chosen)
+                }
             }
         }
     }
 
-    // MARK: Saved notes bar
+    // MARK: Notes bar
 
-    /// The same three controls as the reader's Notes page: All notes, Save and
-    /// New note. They need a reader that keeps more than one note.
+    /// All notes, the folder, and New note. A first, empty note has the
+    /// screen to itself.
     private var showsNoteBar: Bool {
-        model.isConnected && model.readerKeepsNotes && !editing && model.micState == .idle
-            && (!model.note.isEmpty || !model.savedNotes.isEmpty)
+        !editing && model.micState == .idle && (model.notes.count > 1 || !model.note.isEmpty)
     }
 
     private var noteBar: some View {
         HStack(spacing: 8) {
-            if !model.savedNotes.isEmpty {
-                Button {
-                    showAllNotes = true
-                } label: {
-                    Label("All notes", systemImage: "list.bullet")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Brand.ink)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Brand.card, in: Capsule())
-                }
-                .buttonStyle(.plain)
+            Button {
+                showAllNotes = true
+            } label: {
+                Label("All notes", systemImage: "list.bullet")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Brand.ink)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Brand.card, in: Capsule())
+                    .fixedSize()
             }
+            .buttonStyle(.plain)
+            Button {
+                filing = Filing(id: model.currentID, folder: model.currentFolder)
+            } label: {
+                Label(model.currentFolder ?? "Folder",
+                      systemImage: model.currentFolder == nil ? "folder" : "folder.fill")
+                    .lineLimit(1)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Brand.ink)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Brand.card, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(model.currentFolder.map { "Folder: \($0)" } ?? "Choose a folder")
             Spacer(minLength: 4)
-            if !model.note.isEmpty {
-                if model.noteIsSaved {
-                    Label("Saved", systemImage: "checkmark")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Brand.graphite)
-                        .padding(.horizontal, 6)
-                } else {
-                    Button {
-                        model.saveNote()
-                    } label: {
-                        Label("Save", systemImage: "square.and.arrow.down")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(Brand.ink)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(Brand.card, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-                Button {
-                    model.newNote()
-                } label: {
-                    Label("New note", systemImage: "plus")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Brand.paper)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Brand.ink, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(model.micState != .idle)
+            Button {
+                model.newNote()
+            } label: {
+                Label("New note", systemImage: "plus")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Brand.paper)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Brand.ink, in: Capsule())
+                    .fixedSize()
             }
+            .buttonStyle(.plain)
+            .disabled(model.note.isEmpty)
         }
         .labelStyle(NoteActionStyle(compact: typeSize >= .xxLarge))
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -408,6 +464,16 @@ struct ContentView: View {
 
     private var noteCard: some View {
         VStack(spacing: 0) {
+            if let heading = model.currentHeading, !model.note.isEmpty, !editing {
+                Text(heading)
+                    .font(.system(.title3, design: .rounded, weight: .bold))
+                    .foregroundStyle(Brand.ink)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 19)
+                    .padding(.top, 16)
+                    .accessibilityAddTraits(.isHeader)
+            }
             if model.micState == .idle {
                 editor
             } else {
@@ -445,6 +511,39 @@ struct ContentView: View {
                 .accessibilityLabel("Undo the last phrase")
             }
             if model.micState == .idle {
+                if model.currentOriginal != nil {
+                    Button {
+                        showOriginal = true
+                    } label: {
+                        Label("Original", systemImage: "clock.arrow.circlepath")
+                            .frame(minHeight: 44)
+                    }
+                    .accessibilityLabel("See what you said before it was tidied")
+                }
+                if model.scribeBusy {
+                    ProgressView()
+                        .frame(minWidth: 44, minHeight: 44)
+                        .accessibilityLabel("Working on the note")
+                } else if model.hasScribe {
+                    Menu {
+                        ForEach(Scribe.Style.allCases) { style in
+                            Button {
+                                model.tidy(style)
+                            } label: {
+                                Label(style.rawValue, systemImage: style.symbol)
+                            }
+                        }
+                        Divider()
+                        Button {
+                            model.findTasks()
+                        } label: {
+                            Label("Turn into tasks", systemImage: "checklist")
+                        }
+                    } label: {
+                        Label("Tidy", systemImage: "sparkles")
+                            .frame(minHeight: 44)
+                    }
+                }
                 Button {
                     UIPasteboard.general.string = model.note
                     copied = true
@@ -568,7 +667,23 @@ struct ContentView: View {
                                  download: model.modelDownload, action: model.toggleMic)
                 Spacer()
 
-                ShareLink(item: model.note) {
+                Menu {
+                    Button {
+                        sharing = Shared(items: [model.note])
+                    } label: {
+                        Label("Share the text", systemImage: "text.alignleft")
+                    }
+                    Button {
+                        send(as: "md")
+                    } label: {
+                        Label("Markdown file (.md)", systemImage: "doc.text")
+                    }
+                    Button {
+                        send(as: "txt")
+                    } label: {
+                        Label("Text file (.txt)", systemImage: "doc.plaintext")
+                    }
+                } label: {
                     RoundIcon(symbol: "square.and.arrow.up")
                 }
                 .buttonStyle(.plain)
@@ -582,6 +697,15 @@ struct ContentView: View {
                 .padding(.top, 4)
         }
         .padding(.top, 8)
+    }
+
+    /// Hands the note to the share sheet as a file: "md" or "txt".
+    private func send(as ext: String) {
+        if let url = NoteFile.write(model.note, ext: ext) {
+            sharing = Shared(items: [url])
+        } else {
+            model.problem = "Couldn't make the file. Try again."
+        }
     }
 
     @ViewBuilder
@@ -623,79 +747,445 @@ struct ContentView: View {
 
 // MARK: - All notes
 
-/// The reader's saved notes. Tap one to put it on the page and carry on.
-struct SavedNotesView: View {
+/// The note the folder sheet is filing.
+private struct Filing: Identifiable {
+    let id: UUID
+    let folder: String?
+}
+
+/// Something handed to the share sheet: the note's text, or a file of it.
+private struct Shared: Identifiable {
+    let id = UUID()
+    let items: [Any]
+}
+
+/// The system share sheet. A file handed to it can go to Files, Mail,
+/// AirDrop or any app that opens Markdown or text.
+private struct ActivityView: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+/// Every note on this iPhone, a card each. Tap one to put it on the page and
+/// carry on.
+struct NotesListView: View {
     @ObservedObject var model: NoteModel
     @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    /// The folder being shown; nil shows every note.
+    @State private var folder: String?
+    @State private var filing: Filing?
+    @State private var sharing: Shared?
+    @State private var importing = false
+    @State private var renamingID: UUID?
+    @State private var newTitle = ""
+
+    private var shown: [Note] {
+        model.notes(matching: query, in: folder)
+    }
 
     var body: some View {
         List {
+            if !model.folders.isEmpty {
+                Section {
+                    folderChips
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+            }
             Section {
-                ForEach(model.savedNotes) { item in
+                ForEach(shown) { item in
                     Button {
-                        model.openSavedNote(item.id)
+                        model.openNote(item.id)
                         dismiss()
                     } label: {
-                        row(item)
+                        card(item)
                     }
                     .buttonStyle(.plain)
-                }
-                .onDelete { offsets in
-                    for index in offsets {
-                        model.deleteSavedNote(model.savedNotes[index].id)
+                    .listRowInsets(EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(role: .destructive) {
+                            model.deleteNote(item.id)
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                    .swipeActions(edge: .leading) {
+                        Button {
+                            filing = Filing(id: item.id, folder: item.folder)
+                        } label: {
+                            Label("Folder", systemImage: "folder")
+                        }
+                        .tint(Brand.accent)
+                    }
+                    .contextMenu {
+                        Button {
+                            newTitle = item.heading ?? ""
+                            renamingID = item.id
+                        } label: {
+                            Label("Title", systemImage: "pencil")
+                        }
+                        Button {
+                            filing = Filing(id: item.id, folder: item.folder)
+                        } label: {
+                            Label("Folder", systemImage: "folder")
+                        }
+                        Button(role: .destructive) {
+                            model.deleteNote(item.id)
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
                     }
                 }
             } footer: {
-                Text("These are kept on the reader. Tap a note to open it and carry on. Swipe left to delete one.")
+                Text("Kept on this iPhone. Tap a note to open it. Swipe left to delete it, right to file it in a folder.")
             }
         }
         .scrollContentBackground(.hidden)
         .background(Brand.paper.ignoresSafeArea())
         .navigationTitle("All notes")
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query,
+                    placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: "Search notes")
+        .overlay {
+            if shown.isEmpty {
+                ContentUnavailableView.search(text: query)
+            }
+        }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        importing = true
+                    } label: {
+                        Label("Import files", systemImage: "square.and.arrow.down")
+                    }
+                    Button {
+                        let files = model.exportAll()
+                        if !files.isEmpty {
+                            sharing = Shared(items: files)
+                        }
+                    } label: {
+                        Label("Export all notes", systemImage: "square.and.arrow.up.on.square")
+                    }
+                } label: {
+                    Label("More", systemImage: "ellipsis.circle")
+                }
                 Button {
-                    model.newNote()
+                    model.newNote(in: folder)
                     dismiss()
                 } label: {
-                    Label("New note", systemImage: "plus")
+                    Label("New note", systemImage: "square.and.pencil")
+                }
+            }
+        }
+        .sheet(item: $filing) { target in
+            FolderPicker(folders: model.folders, current: target.folder) { name in
+                model.move(target.id, to: name)
+            }
+        }
+        .sheet(item: $sharing) { shared in
+            ActivityView(items: shared.items)
+                .presentationDetents([.medium, .large])
+                .ignoresSafeArea()
+        }
+        .fileImporter(isPresented: $importing,
+                      allowedContentTypes: [.plainText],
+                      allowsMultipleSelection: true) { result in
+            if case .success(let files) = result {
+                let count = model.importFiles(files, into: folder)
+                if count == 0 {
+                    model.problem = "Nothing came in. bolovaat reads text and Markdown files."
+                }
+            }
+        }
+        .alert("Title", isPresented: Binding(
+            get: { renamingID != nil },
+            set: { if !$0 { renamingID = nil } }
+        )) {
+            TextField("Leave empty to use the first line", text: $newTitle)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                if let renamingID {
+                    model.rename(renamingID, to: newTitle)
+                }
+            }
+        }
+        .onChange(of: model.folders) { _, names in
+            // The last note left the folder being shown.
+            if let folder, !names.contains(folder) {
+                self.folder = nil
+            }
+        }
+    }
+
+    private var folderChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                chip("All", selected: folder == nil) {
+                    folder = nil
+                }
+                ForEach(model.folders, id: \.self) { name in
+                    chip(name, selected: folder == name) {
+                        folder = name
+                    }
+                }
+            }
+            .padding(2)
+        }
+    }
+
+    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .lineLimit(1)
+                .foregroundStyle(selected ? Brand.paper : Brand.ink)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(selected ? Brand.ink : Brand.card, in: Capsule())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// A note as a card: its title, the start of it, and when it was changed.
+    private func card(_ item: Note) -> some View {
+        let isOpen = item.id == model.currentID
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(item.title.isEmpty ? "New note" : item.title)
+                .font(.system(.headline, design: .rounded, weight: .bold))
+                .foregroundStyle(Brand.ink)
+                .lineLimit(2)
+            if !item.preview.isEmpty {
+                Text(item.preview)
+                    .font(.subheadline)
+                    .foregroundStyle(Brand.graphite)
+                    .lineLimit(3)
+            }
+            HStack(spacing: 8) {
+                Text(isOpen ? "On the page now" : Self.date(item.modified))
+                    .foregroundStyle(isOpen ? Brand.accent : Brand.graphite)
+                if let name = item.folder {
+                    Label(name, systemImage: "folder")
+                        .labelStyle(.titleAndIcon)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Brand.well, in: Capsule())
+                        .foregroundStyle(Brand.graphite)
+                }
+                if item.original != nil {
+                    Image(systemName: "sparkles")
+                        .foregroundStyle(Brand.accent)
+                        .accessibilityLabel("Tidied")
+                }
+            }
+            .font(.footnote)
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Brand.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .shadow(color: Brand.shadow.opacity(0.05), radius: 6, y: 2)
+        .contentShape(Rectangle())
+    }
+
+    /// The time for a note changed today, the day for an older one.
+    private static func date(_ when: Date) -> String {
+        if Calendar.current.isDateInToday(when) {
+            return when.formatted(date: .omitted, time: .shortened)
+        }
+        return when.formatted(date: .abbreviated, time: .omitted)
+    }
+}
+
+/// The note as it was before it was tidied, with a way to put it back.
+private struct OriginalView: View {
+    let text: String
+    let restore: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(text)
+                    .font(.body)
+                    .foregroundStyle(Brand.ink)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(20)
+            }
+            .background(Brand.paper.ignoresSafeArea())
+            .navigationTitle("What you said")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Put it back") {
+                        restore()
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// The to-dos found in a note. Untick any that are wrong, then add the rest.
+private struct FoundTasksView: View {
+    let found: [String]
+    let add: ([String]) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var skipped: Set<Int> = []
+
+    private var chosen: [String] {
+        found.indices.filter { !skipped.contains($0) }.map { found[$0] }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(found.indices, id: \.self) { index in
+                        Button {
+                            if skipped.contains(index) {
+                                skipped.remove(index)
+                            } else {
+                                skipped.insert(index)
+                            }
+                        } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: skipped.contains(index) ? "circle" : "checkmark.circle.fill")
+                                    .font(.system(size: 24, weight: .light))
+                                    .foregroundStyle(skipped.contains(index) ? Brand.faint : Brand.accent)
+                                Text(found[index])
+                                    .foregroundStyle(Brand.ink)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } footer: {
+                    Text("Found in this note, on this iPhone. They go to the Tasks tab, and to the reader when it is connected.")
+                }
+                .listRowBackground(Brand.card)
+            }
+            .scrollContentBackground(.hidden)
+            .background(Brand.paper.ignoresSafeArea())
+            .navigationTitle("Tasks in this note")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(chosen.count == 1 ? "Add 1" : "Add \(chosen.count)") {
+                        add(chosen)
+                        dismiss()
+                    }
+                    .disabled(chosen.isEmpty)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// Choosing a folder for a note: one already in use, a new one, or none.
+private struct FolderPicker: View {
+    let folders: [String]
+    let current: String?
+    let choose: (String?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+
+    private var trimmed: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    option("No folder", symbol: "tray", selected: current == nil) {
+                        pick(nil)
+                    }
+                    ForEach(folders, id: \.self) { folder in
+                        option(folder, symbol: "folder", selected: current == folder) {
+                            pick(folder)
+                        }
+                    }
+                }
+                Section {
+                    HStack {
+                        TextField("Name", text: $name)
+                            .submitLabel(.done)
+                            .onSubmit {
+                                if !trimmed.isEmpty {
+                                    pick(trimmed)
+                                }
+                            }
+                        Button("Add") {
+                            pick(trimmed)
+                        }
+                        .disabled(trimmed.isEmpty)
+                    }
+                } header: {
+                    Text("New folder")
+                } footer: {
+                    Text("A folder stays for as long as a note is in it.")
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Brand.paper.ignoresSafeArea())
+            .navigationTitle("Folder")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func option(_ title: String, symbol: String, selected: Bool,
+                        action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Label(title, systemImage: symbol)
+                    .foregroundStyle(Brand.ink)
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(Brand.accent)
                 }
             }
         }
     }
 
-    private func row(_ item: SavedNote) -> some View {
-        let isOpen = item.id == model.currentSavedID
-        return VStack(alignment: .leading, spacing: 3) {
-            Text(title(item))
-                .font(.body.weight(.semibold))
-                .lineLimit(1)
-            if let preview = item.preview, !preview.isEmpty {
-                Text(preview)
-                    .font(.subheadline)
-                    .foregroundStyle(Brand.graphite)
-                    .lineLimit(2)
-            }
-            Text(isOpen ? "On the page now" : date(item))
-                .font(.footnote)
-                .foregroundStyle(isOpen ? Brand.accent : Brand.graphite)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .padding(.vertical, 2)
-    }
-
-    private func title(_ item: SavedNote) -> String {
-        if let title = item.title, !title.isEmpty {
-            return title
-        }
-        return "Untitled"
-    }
-
-    private func date(_ item: SavedNote) -> String {
-        guard let updated = item.updated, updated > 0 else { return "" }
-        return Date(timeIntervalSince1970: updated).formatted(date: .abbreviated, time: .omitted)
+    private func pick(_ folder: String?) {
+        choose(folder)
+        dismiss()
     }
 }
 
@@ -1140,6 +1630,235 @@ private struct MicPressStyle: ButtonStyle {
     }
 }
 
+// MARK: - Timer
+
+/// The reader's timer, run from the phone. It counts down on the reader's
+/// screen; this tab starts it, pauses it and shows the same time.
+struct TimerView: View {
+    @ObservedObject var model: NoteModel
+    @State private var minutes = 25
+
+    private static let presets = [5, 10, 15, 25, 45, 60]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(spacing: 10) {
+                        Bead(tone: .amber, size: 19)
+                        Text("Timer")
+                            .font(.system(size: 34, weight: .bold, design: .rounded))
+                            .foregroundStyle(Brand.ink)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    face
+                    buttons
+                    Text(model.isConnected
+                         ? "The timer runs on the reader and shows on its screen. This tab follows it."
+                         : "The timer runs on the reader. Connect the reader to use it.")
+                        .font(.footnote)
+                        .foregroundStyle(Brand.graphite)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 16)
+            }
+            .background(Brand.paper.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
+    /// The time, large, on a card.
+    private var face: some View {
+        VStack(spacing: 14) {
+            Group {
+                switch model.timerState {
+                case .none:
+                    Text("\(minutes):00")
+                case .running(let ends):
+                    Text(ends, style: .timer)
+                case .paused(let remaining):
+                    Text(Self.clock(remaining))
+                        .foregroundStyle(Brand.graphite)
+                case .finished:
+                    Text("Time's up")
+                }
+            }
+            .font(.system(size: 64, weight: .bold, design: .rounded))
+            .monospacedDigit()
+            .minimumScaleFactor(0.5)
+            .lineLimit(1)
+            .foregroundStyle(Brand.ink)
+            .frame(maxWidth: .infinity)
+
+            if model.timerState == .none {
+                HStack(spacing: 8) {
+                    ForEach(Self.presets, id: \.self) { value in
+                        Button {
+                            minutes = value
+                        } label: {
+                            Text("\(value)")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(minutes == value ? Brand.paper : Brand.ink)
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .background(minutes == value ? Brand.ink : Brand.well, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(value) minutes")
+                    }
+                }
+                Stepper("\(minutes) min", value: $minutes, in: 1...180)
+                    .font(.subheadline)
+                    .foregroundStyle(Brand.graphite)
+            }
+        }
+        .padding(22)
+        .background(Brand.card, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        HStack(spacing: 10) {
+            switch model.timerState {
+            case .none:
+                action("Start", symbol: "play.fill", strong: true) {
+                    model.timer("start", seconds: minutes * 60)
+                }
+            case .running:
+                action("Pause", symbol: "pause.fill", strong: true) {
+                    model.timer("pause")
+                }
+                action("+1 min", symbol: "plus") {
+                    model.timer("add", seconds: 60)
+                }
+                action("Cancel", symbol: "xmark") {
+                    model.timer("cancel")
+                }
+            case .paused:
+                action("Resume", symbol: "play.fill", strong: true) {
+                    model.timer("resume")
+                }
+                action("Cancel", symbol: "xmark") {
+                    model.timer("cancel")
+                }
+            case .finished:
+                action("Done", symbol: "checkmark", strong: true) {
+                    model.timer("cancel")
+                }
+            }
+        }
+        .disabled(!model.isConnected)
+        .opacity(model.isConnected ? 1 : 0.5)
+    }
+
+    private func action(_ title: String, symbol: String, strong: Bool = false,
+                        run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Label(title, systemImage: symbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(strong ? Brand.paper : Brand.ink)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(strong ? Brand.ink : Brand.card, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private static func clock(_ seconds: TimeInterval) -> String {
+        let whole = Int(seconds.rounded())
+        return String(format: "%d:%02d", whole / 60, whole % 60)
+    }
+}
+
+// MARK: - Draw
+
+/// The reader's drawing. It is made on the reader, with a stylus or a finger;
+/// this tab shows it, and can undo a stroke or clear the page.
+struct DrawView: View {
+    @ObservedObject var model: NoteModel
+    @State private var confirmClear = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 10) {
+                    Bead(tone: .sage, size: 19)
+                    Text("Draw")
+                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .foregroundStyle(Brand.ink)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                page
+                HStack(spacing: 10) {
+                    tool("Show on reader", symbol: "ipad") {
+                        model.sketchCommand("open")
+                    }
+                    tool("Undo", symbol: "arrow.uturn.backward") {
+                        model.sketchCommand("undo")
+                    }
+                    tool("Clear", symbol: "trash") {
+                        confirmClear = true
+                    }
+                }
+                .disabled(!model.isConnected)
+                .opacity(model.isConnected ? 1 : 0.5)
+                Text(model.isConnected
+                     ? "Draw on the reader with a stylus or a finger, and the page shows here. The reader can't take strokes from the phone yet."
+                     : "The drawing lives on the reader. Connect the reader to see it.")
+                    .font(.footnote)
+                    .foregroundStyle(Brand.graphite)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .background(Brand.paper.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .confirmationDialog("Clear the drawing on the reader?", isPresented: $confirmClear,
+                                titleVisibility: .visible) {
+                Button("Clear", role: .destructive) {
+                    model.sketchCommand("clear")
+                }
+            }
+        }
+        .onAppear {
+            model.watchSketch(true)
+        }
+        .onDisappear {
+            model.watchSketch(false)
+        }
+    }
+
+    /// The reader's page, at its own shape: 800 by 480.
+    private var page: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.white)
+            if let image = model.sketch {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .accessibilityLabel("The drawing on the reader")
+            } else {
+                Text(model.isConnected ? "Fetching the drawing…" : "No reader")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.gray)
+            }
+        }
+        .aspectRatio(800.0 / 480.0, contentMode: .fit)
+        .shadow(color: Brand.shadow.opacity(0.06), radius: 8, y: 3)
+    }
+
+    private func tool(_ title: String, symbol: String, run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Label(title, systemImage: symbol)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Brand.ink)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Brand.card, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 // MARK: - Waveform
 
 /// The last few seconds of microphone loudness, newest on the right, drawn
@@ -1276,7 +1995,7 @@ struct SettingsView: View {
             } header: {
                 Text("Note")
             } footer: {
-                Text("Clearing removes the note from this iPhone and from the reader.")
+                Text("These act on the note that is open. Clearing empties it here and on the reader; your other notes stay.")
             }
 
             Section {
@@ -1302,7 +2021,7 @@ struct SettingsView: View {
         .background(Brand.paper.ignoresSafeArea())
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Replace the note on this iPhone with the reader’s copy?",
+        .confirmationDialog("Replace the open note with what the reader is showing?",
                             isPresented: $confirmReplace, titleVisibility: .visible) {
             Button("Replace note", role: .destructive) {
                 Task {
@@ -1311,7 +2030,7 @@ struct SettingsView: View {
                 }
             }
         }
-        .confirmationDialog("Clear the note on this iPhone and on the reader?",
+        .confirmationDialog("Empty the open note, here and on the reader?",
                             isPresented: $confirmClear,
                             titleVisibility: .visible) {
             Button("Clear", role: .destructive) {
