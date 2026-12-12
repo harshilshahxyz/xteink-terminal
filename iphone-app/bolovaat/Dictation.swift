@@ -81,11 +81,13 @@ final class Dictation {
         guard state == .idle else { return }
         attempt += 1
         let mine = attempt
+        var ownsAudio = false
         state = .preparing
         do {
             guard await AVAudioApplication.requestRecordPermission() else {
                 throw Problem.micDenied
             }
+            guard attempt == mine else { return }
             // Pick the engine. Volatile results are the "still working it out" text.
             let module: any SpeechModule
             let listen: () -> Task<Void, Never>
@@ -131,22 +133,25 @@ final class Dictation {
                 throw Problem.unsupportedDevice
             }
 
+            guard attempt == mine else { return }
             // The first run downloads the speech model for this language.
             if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
+                guard attempt == mine else { return }
                 let progress = request.progress
                 let ticker = Task { [weak self] in
-                    while !Task.isCancelled {
+                    while !Task.isCancelled && self?.attempt == mine {
                         self?.onDownload(progress.fractionCompleted)
                         try? await Task.sleep(nanoseconds: 300_000_000)
                     }
                 }
                 defer {
                     ticker.cancel()
-                    onDownload(nil)
+                    if attempt == mine { onDownload(nil) }
                 }
                 try await request.downloadAndInstall()
             }
 
+            guard attempt == mine else { return }
             guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
                 throw Problem.noAudioFormat
             }
@@ -156,6 +161,7 @@ final class Dictation {
 
             let analyzer = SpeechAnalyzer(modules: [module])
             let (inputSequence, builder) = AsyncStream.makeStream(of: AnalyzerInput.self)
+            ownsAudio = true
             self.analyzer = analyzer
             self.inputBuilder = builder
             resultsTask = listen()
@@ -177,7 +183,11 @@ final class Dictation {
             state = .listening
             watchForSilence()
         } catch {
-            guard attempt == mine else { return }
+            if attempt != mine {
+                if ownsAudio { await abandon() }
+                return
+            }
+            state = .stopping
             await abandon()
             onProblem(error.localizedDescription)
         }
@@ -187,7 +197,9 @@ final class Dictation {
     func cancelStart() {
         guard state == .preparing else { return }
         attempt += 1
-        state = .idle
+        // Once audio setup has started, the in-flight start must release its
+        // resources before another session can claim the same engine.
+        state = analyzer == nil ? .idle : .stopping
     }
 
     private func deliver(_ text: String, isFinal: Bool) {
@@ -200,6 +212,7 @@ final class Dictation {
 
     private func resultsFailed(_ error: Error) {
         if error is CancellationError { return }     // stopped on purpose
+        if state == .listening { Task { await self.stop() } }
         onProblem("Speech-to-text stopped: \(error.localizedDescription)")
     }
 

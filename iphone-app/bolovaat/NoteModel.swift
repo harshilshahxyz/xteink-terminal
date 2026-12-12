@@ -158,6 +158,11 @@ final class NoteModel: ObservableObject {
     /// the list on the Tasks screen.
     @Published private(set) var tasksSyncedAt: Date?
 
+    @Published private(set) var tasksUnsent = false {
+        didSet { defaults.set(tasksUnsent, forKey: Keys.tasksPending) }
+    }
+    @Published private(set) var taskSyncFailed = false
+
     /// Microphone loudness for the waveform.
     let meter = LevelMeter()
 
@@ -167,6 +172,8 @@ final class NoteModel: ObservableObject {
         static let seenReader = "seenReader"
         static let corrections = "corrections"
         static let tasks = "tasks"
+        static let tasksPending = "tasksPending"
+        static let notePending = "notePending"
     }
 
     private let defaults = UserDefaults.standard
@@ -177,14 +184,18 @@ final class NoteModel: ObservableObject {
     private var loading = false     // true while the note is being set from storage or from the reader
     private var pending: String?    // newest text waiting to go out
     private var sending = false     // a request is in flight
-    private var unsent = false      // the reader doesn't have the latest text yet
+    private var unsent = false {
+        didSet { defaults.set(unsent, forKey: Keys.notePending) }
+    }
+    private var noteVersion = 0
     private var readerDrawsAccents = false  // from GET /status; false on older firmware
     private var searchTask: Task<Void, Never>?
     private var readerNoteRev: Int?     // the reader's note.rev, as last seen
     private var readerNotesMark: String?    // id, rev, saved and count from /status, as last seen
     private var readerTodosRev: Int?        // the reader's todosRev, as last seen
     private var loadingTasks = false        // true while tasks are being set from storage or the reader
-    private var tasksUnsent = false         // the reader doesn't have the latest tasks yet
+    private var pushingTasks = false
+    private var taskVersion = 0
     private var tasksPush: Task<Void, Never>?
     /// The note before and after the last dictated phrase. Undo puts `before`
     /// back, but only while the note is still exactly `after`.
@@ -208,7 +219,9 @@ final class NoteModel: ObservableObject {
             loadingTasks = true
             tasks = saved
             loadingTasks = false
+            tasksUnsent = defaults.bool(forKey: Keys.tasksPending)
         }
+        unsent = defaults.bool(forKey: Keys.notePending)
 
         dictation.onPartial = { [weak self] text in self?.gotPartial(text) }
         dictation.onFinal = { [weak self] text in self?.gotFinal(text) }
@@ -269,9 +282,12 @@ final class NoteModel: ObservableObject {
     }
 
     func refresh() async {
+        let client = self.client
         let wasConnected = isConnected
+        let previousVersion = noteVersion
         do {
             let status = try await client.status()
+            guard self.client === client else { return }
             var battery: Int?
             if let b = status.battery, b.known == true, let pct = b.pct {
                 battery = Int(pct.rounded())
@@ -287,14 +303,15 @@ final class NoteModel: ObservableObject {
             let rev = status.note?.rev
             let swapped = wasConnected && rev != nil && readerNoteRev != nil && rev != readerNoteRev
             readerNoteRev = rev
-            if swapped && micState == .idle && !sending {
+            if swapped && micState == .idle && !unsent && previousVersion == noteVersion {
                 await loadFromReader()
             }
 
+            guard self.client === client else { return }
             // Saved notes: refresh the list whenever the reader says anything about them changed.
             readerKeepsNotes = status.note != nil
             currentSavedID = status.note?.id ?? 0
-            noteIsSaved = status.note?.saved ?? false
+            noteIsSaved = !unsent && previousVersion == noteVersion && status.note?.saved == true
             if let n = status.note {
                 let mark = "\(n.id ?? 0)-\(n.rev ?? 0)-\(n.saved ?? false)-\(n.count ?? 0)"
                 if mark != readerNotesMark {
@@ -305,15 +322,16 @@ final class NoteModel: ObservableObject {
 
             // Tasks: send what the reader doesn't have yet; otherwise take the
             // reader's list when it changed there (a task ticked on its screen).
+            guard self.client === client else { return }
             if tasksUnsent {
                 await pushTasks()
-            } else if !wasConnected || status.todosRev != readerTodosRev {
+            } else if !wasConnected || taskSyncFailed || status.todosRev != readerTodosRev {
                 await loadTasks(justConnected: !wasConnected)
-            }
-            readerTodosRev = status.todosRev
-            if !tasksUnsent {
+            } else {
                 markTasksSynced()
             }
+            guard self.client === client else { return }
+            if !taskSyncFailed { readerTodosRev = status.todosRev }
             if !hasSeenReader {
                 hasSeenReader = true
                 defaults.set(true, forKey: Keys.seenReader)
@@ -321,11 +339,12 @@ final class NoteModel: ObservableObject {
             if !wasConnected {
                 if unsent {
                     push()                      // the reader missed something while it was away
-                } else if note.isEmpty {
+                } else if note.isEmpty && previousVersion == noteVersion && micState == .idle {
                     await loadFromReader()      // start from what the reader already has
                 }
             }
         } catch {
+            guard self.client === client else { return }
             link = .offline(reason: Self.reason(for: error))
             linkFailure = (error as? URLError)?.code
         }
@@ -425,19 +444,29 @@ final class NoteModel: ObservableObject {
         host = cleaned
         defaults.set(cleaned, forKey: Keys.host)
         client = ReaderClient(host: cleaned)
+        readerNoteRev = nil
+        readerNotesMark = nil
+        savedNotes = []
+        tasksSyncedAt = nil
+        taskSyncFailed = false
         link = .checking
         Task { await refresh() }
     }
 
     /// Replaces the note on the phone with the one saved on the reader.
     func loadFromReader() async {
+        let client = self.client
+        let version = noteVersion
         do {
             let text = try await client.note()
+            // Don't replace newer typing or dictation with a delayed response.
+            guard client === self.client, version == noteVersion, micState == .idle else { return }
             loading = true
             note = text
             loading = false
             unsent = false
         } catch {
+            guard client === self.client else { return }
             problem = "Couldn't load the note from the reader."
         }
     }
@@ -471,8 +500,10 @@ final class NoteModel: ObservableObject {
     }
 
     /// Called when the app leaves the foreground. v1 doesn't listen in the background.
-    func pause() {
-        if micState == .listening {
+    func pause(cancelPreparation: Bool = false) {
+        if cancelPreparation && micState == .preparing {
+            dictation.cancelStart()
+        } else if micState == .listening {
             Task { await dictation.stop() }
         }
     }
@@ -525,7 +556,8 @@ final class NoteModel: ObservableObject {
     // MARK: Saved notes
 
     private func loadSavedNotes() async {
-        if let list = try? await client.savedNotes() {
+        let client = self.client
+        if let list = try? await client.savedNotes(), client === self.client {
             take(list)
         }
     }
@@ -533,7 +565,7 @@ final class NoteModel: ObservableObject {
     private func take(_ list: SavedNotes) {
         savedNotes = list.notes
         currentSavedID = list.current ?? 0
-        noteIsSaved = list.saved ?? false
+        noteIsSaved = !unsent && list.saved == true
         if let rev = list.rev {
             readerNoteRev = rev     // a swap this phone asked for is not news
         }
@@ -541,24 +573,29 @@ final class NoteModel: ObservableObject {
 
     /// Waits until the reader has the latest words, so that it keeps or swaps
     /// the right page.
-    private func settle() async {
+    private func settle() async -> Bool {
+        if unsent && !sending && isConnected { push() }
         for _ in 0..<40 where sending || pending != nil {
-            try? await Task.sleep(nanoseconds: 100_000_000)
+            try? await Task.sleep(for: .milliseconds(100))
         }
-        if unsent {
-            try? await client.setNote(textForReader, accents: readerDrawsAccents)
-            unsent = false
-        }
+        // Never swap pages if the write failed or timed out.
+        return !unsent && isConnected && micState == .idle
     }
 
     private func notesCommand(_ path: String, reload: Bool) {
         Task { [weak self] in
             guard let self else { return }
-            await self.settle()
+            let client = self.client
+            guard await self.settle(), self.client === client else {
+                self.problem = "Your note is still on this iPhone. Wait for the reader to sync and try again."
+                return
+            }
+            let version = self.noteVersion
             do {
-                let list = try await self.client.notesCommand(path)
+                let list = try await client.notesCommand(path)
+                guard self.client === client else { return }
                 self.take(list)
-                if reload {
+                if reload && version == self.noteVersion {
                     await self.loadFromReader()
                 }
             } catch ReaderError.http(507) {
@@ -588,6 +625,12 @@ final class NoteModel: ObservableObject {
         tasks.append(ReaderTask(t: text, d: false))
     }
 
+    func renameTask(_ id: UUID, to text: String) {
+        let title = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, let index = tasks.firstIndex(where: { $0.id == id }) else { return }
+        tasks[index].t = title
+    }
+
     func toggleTask(_ id: UUID) {
         guard let index = tasks.firstIndex(where: { $0.id == id }) else { return }
         tasks[index].d.toggle()
@@ -602,6 +645,7 @@ final class NoteModel: ObservableObject {
         if let data = try? JSONEncoder().encode(tasks) {
             defaults.set(data, forKey: Keys.tasks)
         }
+        taskVersion += 1
         guard !loadingTasks else { return }
         tasksUnsent = true
         // A short pause, so several quick changes go out as one.
@@ -609,26 +653,31 @@ final class NoteModel: ObservableObject {
         tasksPush = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled else { return }
+            self?.tasksPush = nil  // Once started, let the request finish.
             await self?.pushTasks()
         }
     }
 
     private func pushTasks() async {
-        guard isConnected, tasksUnsent else { return }
-        let sent = tasks
+        guard isConnected, tasksUnsent, !pushingTasks else { return }
+        let client = self.client
+        let version = taskVersion
+        pushingTasks = true
+        defer { pushingTasks = false }
         do {
-            try await client.setTasks(sent, accents: readerDrawsAccents)
-            if tasks == sent {
-                tasksUnsent = false
-            }
+            try await client.setTasks(tasks, accents: readerDrawsAccents)
+            guard self.client === client, taskVersion == version else { return }
+            tasksUnsent = false
+            markTasksSynced()
         } catch {
-            // Left unsent; refresh() tries again when the reader answers.
+            if self.client === client { taskSyncFailed = true }
         }
     }
 
     /// Notes the time, at most every 20 seconds, so the Tasks screen isn't
     /// redrawn each time the reader is checked.
     private func markTasksSynced() {
+        if taskSyncFailed { taskSyncFailed = false }
         let now = Date()
         if let last = tasksSyncedAt, now.timeIntervalSince(last) < 20 {
             return
@@ -637,7 +686,15 @@ final class NoteModel: ObservableObject {
     }
 
     private func loadTasks(justConnected: Bool) async {
-        guard let fetched = try? await client.tasks(), !tasksUnsent else { return }
+        let client = self.client
+        let version = taskVersion
+        let fetched = try? await client.tasks()
+        guard client === self.client, !tasksUnsent, version == taskVersion else { return }
+        guard let fetched else {
+            taskSyncFailed = true
+            return
+        }
+        markTasksSynced()
         // A reader with no tasks meeting a phone that has some. On connecting,
         // the phone's go to the reader: it is new, or was wiped. While
         // connected, an empty list means the tasks were cleared on the reader
@@ -682,6 +739,7 @@ final class NoteModel: ObservableObject {
 
     private func noteChanged(from old: String) {
         guard note != old else { return }
+        noteVersion += 1
         if let last = lastPhrase, note != last.after {
             lastPhrase = nil
         }
@@ -706,8 +764,10 @@ final class NoteModel: ObservableObject {
     /// Newest text wins: one request at a time, and anything that changes while
     /// a request is in flight replaces whatever was waiting.
     private func push() {
+        if !unsent { unsent = true }
+        if noteIsSaved { noteIsSaved = false }
+        guard isConnected || sending else { return }
         pending = textForReader
-        unsent = true
         if !sending {
             pump()
         }
@@ -715,6 +775,10 @@ final class NoteModel: ObservableObject {
 
     private func pump() {
         guard let text = pending else { return }
+        guard isConnected else {
+            pending = nil
+            return
+        }
         pending = nil
         sending = true
         let client = self.client
@@ -728,6 +792,11 @@ final class NoteModel: ObservableObject {
             }
             guard let self else { return }
             self.sending = false
+            guard client === self.client else {
+                self.pending = nil
+                if self.unsent && self.isConnected { self.push() }
+                return
+            }
             if failure == nil {
                 if self.pending == nil {
                     self.unsent = false

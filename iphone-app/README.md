@@ -14,7 +14,7 @@ plugged into the phone, like a clip-on lavalier, is used automatically.
   <img src="../docs/media/app-store/02-tasks.png" width="190" alt="The Tasks tab: 2 of 4 completed, two tasks ticked off, and Synced with your reader">
   <img src="../docs/media/app-store/03-reader.png" width="190" alt="The E-ink reader screen: Reader connected, its address, battery at 98% and a strong Wi-Fi signal">
 </p>
-<p align="center"><sub>Notes, Tasks, and the reader's own screen, with an X4 Pro connected.</sub></p>
+<p align="center"><sub>Notes, Tasks, and the reader's own screen, with an X4 Pro connected. These are from version 1.1; 1.2 changes the mic button and the top of the Notes screen.</sub></p>
 
 **Status: early (v1).** It builds and runs on a real iPhone (checked on iOS 27
 against a real X4 Pro): typed and dictated notes reach the reader. Dictation
@@ -22,14 +22,21 @@ gets ordinary sentences right and unusual names wrong, which is what the list
 of name fixes is for. The saved-notes list, the Tasks tab and the reader finder
 are new and have had little use yet.
 
+**This source is version 1.2.** The App Store has 1.1 until 1.2 is through
+review. 1.2 has been built and run in the simulator; its changes to starting
+and stopping the mic still need a run on a real iPhone.
+
 ## What v1 does
 
 **Notes**
 
 - A note, shown on the phone and mirrored to the reader's **Notes** screen.
 - Tap the mic and talk. The phrase still being worked out is gray; it turns
-  solid once it settles. Tap again to stop. A waveform shows the microphone's
-  real loudness while it listens, and **Undo** takes back the last phrase.
+  solid once it settles. Tap again to stop. The mic button pulses gently while
+  it waits. While it listens, its rings and a waveform follow the microphone's
+  real loudness.
+- Under the note: a word count, **Undo** for the last phrase, and **Copy**.
+- An empty note shows a row of beads and a prompt. Tap it to type.
 - It uses Apple's newer speech model where the phone supports it, and the one
   behind keyboard dictation on older phones.
 - Type or edit the note by hand when the mic is off (the keyboard button).
@@ -37,7 +44,10 @@ are new and have had little use yet.
 - **Names and words** (in Settings): when dictation keeps writing a name
   wrong, add what it writes and what you mean, and it is fixed as you talk.
 - The note is kept on the phone between launches. If the reader drops off
-  Wi-Fi, the phone sends the latest version when the reader is back.
+  Wi-Fi, the phone sends the latest version when the reader is back, even if
+  the app was closed in between.
+- The mic stops when you leave the Notes screen (for the Tasks tab or
+  Settings) and when the app goes to the background.
 
 **More than one note** (needs the reader; saved notes are kept on it)
 
@@ -49,10 +59,13 @@ are new and have had little use yet.
 
 **Tasks**
 
-- A second tab with the reader's task list. Add tasks, tap to tick them off,
-  swipe to delete, **Clear finished**. Ticking a task on the reader ticks it on
-  the phone, and the other way round. Without a reader the list is kept on the
-  phone.
+- A second tab with the reader's task list. Add tasks at the top, tap to tick
+  them off, swipe right to edit one and left to delete it. **Clear completed**
+  asks first. Ticking a task on the reader ticks it on the phone, and the other
+  way round. Without a reader the list is kept on the phone.
+- The line under the list says whether the reader has your latest changes.
+  Changes made while the reader is away are kept, across launches too, and
+  sent when it is back.
 
 **The reader**
 
@@ -154,7 +167,7 @@ and `PrivacyInfo.xcprivacy` together.
 - **A name comes out wrong every time.** The speech model spells what it hears
   the common way. In the app's Settings, open **Names and words** and add what
   it writes and what you mean. A different mishearing needs its own entry.
-- **"Can't reach the reader".** Tap the card at the top: the reader screen says
+- **"Reader offline".** Tap the card at the top: the reader screen says
   why. "Nothing answered" usually means the reader is off or asleep: press its
   power button. Otherwise check both are on the same Wi-Fi, and that the app is
   allowed under Settings > Privacy & Security > Local Network. Then tap **Find
