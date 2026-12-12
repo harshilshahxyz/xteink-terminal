@@ -586,16 +586,32 @@ int main() {
         frame({{160, 230}}); frame({{220, 200}});
         assert(inkAt(130, 215) && inkAt(190, 215) && inkAt(220, 200));
         frame({}); assert(!penIsDown() && sketchStale);
-        // It reaches the panel as a window around the stroke, with no flash. (This first one also
-        // takes in the hint in the middle of the empty page, which went away.)
+        // It reaches the panel as a window of just the rows the stroke covers, with no flash. That
+        // holds for the very first stroke on an empty page too: nothing else on the paper changes.
         int w0 = display.windows, f0 = display.fullRefreshes;
         updateDisplay();
         assert(display.windows == w0 + 1 && display.fullRefreshes == f0);
-        assert(display.winY >= sketchTop() && display.winX <= 96 && display.winX + display.winW >= 224);
+        assert(display.winY >= 200 - PEN_R - 1 && display.winY + display.winH <= 230 + PEN_R + 2);
+        assert(display.winX <= 96 && display.winX + display.winW >= 224);
         // From then on, just the rows the pen went over.
         frame({{300, 300}}); frame({{340, 320}}); frame({}); updateDisplay();
         assert(display.windows == w0 + 2 && display.winY >= 300 - PEN_R - 1 && display.winY + display.winH <= 320 + PEN_R + 2);
         press(HIT_PEN_UNDO, -1); updateDisplay(); assert(!inkAt(320, 310));
+        // The clock ticks over while the pen is moving: the ink still goes out on its own, over
+        // just its rows, and the clock follows in a refresh of its own.
+        {
+            tzOffsetMin += 1;  // a new minute on the status bar
+            frame({{420, 360}}); frame({{460, 370}}); frame({});
+            const int wb = display.windows;
+            updateDisplay();
+            assert(display.windows == wb + 1 && display.winY >= 360 - PEN_R - 1 && display.winY + display.winH <= 370 + PEN_R + 2);
+            assert(dirty);  // the clock hasn't been sent yet
+            updateDisplay();
+            assert(display.windows == wb + 2 && display.winY + display.winH <= sketchTop() && !dirty);
+            assert(memcmp(shownFrame, canvas.getBuffer(), FRAME_BYTES) == 0);
+            tzOffsetMin -= 1;
+            press(HIT_PEN_UNDO, -1); updateDisplay(); updateDisplay();
+        }
 
         // A resting hand: the pen is down first, then the hand lands below it. Only the pen leaves ink.
         frame({{300, 250}}); frame({{300, 250}, {360, 400}}); frame({{340, 260}, {362, 402}}); frame({{380, 270}, {365, 405}});
@@ -620,6 +636,14 @@ int main() {
         press(HIT_PEN_UNDO, -1); assert(inkAt(160, 230));
         press(HIT_PEN_TOOL, TOOL_PEN); assert(penTool == TOOL_PEN);
         press(HIT_PEN_CLEAR, -1); assert(sketchEmpty());
+        updateDisplay();
+        {   // The first stroke after Clear is as quick as any other: a window of just its rows.
+            frame({{200, 300}}); frame({{200, 340}}); frame({});
+            const int wb = display.windows;
+            updateDisplay();
+            assert(display.windows == wb + 1 && display.winY >= 300 - PEN_R - 1 && display.winY + display.winH <= 340 + PEN_R + 2);
+            press(HIT_PEN_UNDO, -1); assert(sketchEmpty());
+        }
         press(HIT_PEN_UNDO, -1); assert(!sketchEmpty() && inkAt(100, 200));
         // Two fingers on the tool bar together press nothing.
         frame({{50, penBarTop() + 20}, {600, penBarTop() + 20}}); frame({}); assert(penTool == TOOL_PEN);
