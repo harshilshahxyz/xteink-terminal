@@ -60,11 +60,12 @@ private struct BeadTone {
     /// For a reader that isn't there, or isn't known yet.
     static let stone = BeadTone(0xD9CEC5, 0xB9ABA0, 0x94857A)
     /// The mic button: clay deep enough for a white symbol to show on it.
-    static let mic = BeadTone(0xE8AC92, 0xC47B5B, 0x9A5536)
+    static let mic = BeadTone(0xE9AC8D, 0xBA6746, 0x88442C)
+    static let recording = BeadTone(0xE38A70, 0xB64B34, 0x812F20)
+    static let cocoa = BeadTone(0x938279, 0x604E45, 0x392E28)
 }
 
-/// A glossy bead, like the ones in the drawing on bolovaat.com. It is lit from
-/// the upper left, and shows a window's reflection once it is big enough.
+/// A soft light falls across the beads from the upper left.
 private struct Bead: View {
     let tone: BeadTone
     let size: CGFloat
@@ -76,19 +77,7 @@ private struct Bead: View {
                                      center: UnitPoint(x: 0.34, y: 0.28),
                                      startRadius: size * 0.04,
                                      endRadius: size * 0.78))
-            if size >= 40 {
-                // The window: two panes, tilted to follow the curve.
-                HStack(spacing: size * 0.02) {
-                    RoundedRectangle(cornerRadius: size * 0.025, style: .continuous)
-                        .frame(width: size * 0.085, height: size * 0.13)
-                    RoundedRectangle(cornerRadius: size * 0.025, style: .continuous)
-                        .frame(width: size * 0.085, height: size * 0.13)
-                }
-                .foregroundStyle(Color.white.opacity(0.85))
-                .rotationEffect(.degrees(-24))
-                .offset(x: -size * 0.2, y: -size * 0.26)
-                .blur(radius: size * 0.006)
-            } else {
+            if size < 40 {
                 Circle()
                     .fill(Color.white.opacity(0.7))
                     .frame(width: size * 0.22, height: size * 0.22)
@@ -123,7 +112,58 @@ private struct RoundIcon: View {
     }
 }
 
+/// The idle illustration uses the app icon's bead colours. It stays still
+/// so only real microphone input drives the live waveform.
+private struct EmptyNote: View {
+    private static let columns: [(Int, BeadTone)] = [
+        (1, .ivory), (2, .sage), (3, .clay), (2, .ivory), (4, .sage),
+        (6, .clay), (8, .cocoa), (5, .sage), (3, .ivory), (5, .clay),
+        (3, .sage), (2, .clay), (1, .ivory)
+    ]
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            VStack(spacing: 30) {
+                HStack(spacing: 5) {
+                    ForEach(Self.columns.indices, id: \.self) { index in
+                        let (count, tone) = Self.columns[index]
+                        VStack(spacing: 1) {
+                            ForEach(0..<count, id: \.self) { _ in
+                                Bead(tone: tone, size: 12)
+                            }
+                        }
+                        .padding(.vertical, count == 1 ? 0 : 6)
+                        .background { Capsule().fill(tone.deep.opacity(0.6)).frame(width: 2) }
+                    }
+                }
+                .accessibilityHidden(true)
+                prompt
+            }
+            prompt
+            Text("Tap to type").foregroundStyle(Brand.graphite)
+        }
+        .multilineTextAlignment(.center)
+        .padding(16)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var prompt: some View {
+        VStack(spacing: 7) {
+            Text("What’s on your mind?")
+                .font(.system(.title2, design: .rounded, weight: .bold))
+                .foregroundStyle(Brand.ink)
+            Text("Tap the mic to speak or tap here to type.")
+                .font(.subheadline)
+                .foregroundStyle(Brand.graphite)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 struct ContentView: View {
+    @State private var copied = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     @StateObject private var model = NoteModel()
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var editing: Bool
@@ -144,10 +184,11 @@ struct ContentView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
-                model.pause()
+                model.pause(cancelPreparation: phase == .background)
             }
         }
         .onChange(of: model.micState) { _, state in
+            copied = false
             // Keep the screen on while listening.
             UIApplication.shared.isIdleTimerDisabled = (state == .listening)
         }
@@ -157,7 +198,7 @@ struct ContentView: View {
         NavigationStack {
             VStack(spacing: 14) {
                 header
-                readerCard
+                if !editing && !(typeSize.isAccessibilitySize && model.micState != .idle) { readerCard }
                 if showsNoteBar {
                     noteBar
                 }
@@ -174,6 +215,10 @@ struct ContentView: View {
             .padding(.top, 8)
             .padding(.bottom, 8)
             .background(Brand.paper.ignoresSafeArea())
+            .onDisappear {
+                editing = false
+                model.pause(cancelPreparation: true)
+            }
             .toolbar(.hidden, for: .navigationBar)
             .toolbar {
                 // This bar also shows above the keyboard on the screens pushed
@@ -204,7 +249,7 @@ struct ContentView: View {
     /// The same three controls as the reader's Notes page: All notes, Save and
     /// New note. They need a reader that keeps more than one note.
     private var showsNoteBar: Bool {
-        model.isConnected && model.readerKeepsNotes && !editing
+        model.isConnected && model.readerKeepsNotes && !editing && model.micState == .idle
             && (!model.note.isEmpty || !model.savedNotes.isEmpty)
     }
 
@@ -214,7 +259,7 @@ struct ContentView: View {
                 Button {
                     showAllNotes = true
                 } label: {
-                    Label("All notes", systemImage: "chevron.left")
+                    Label("All notes", systemImage: "list.bullet")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(Brand.ink)
                         .padding(.horizontal, 12)
@@ -234,7 +279,7 @@ struct ContentView: View {
                     Button {
                         model.saveNote()
                     } label: {
-                        Text("Save")
+                        Label("Save", systemImage: "square.and.arrow.down")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(Brand.ink)
                             .padding(.horizontal, 14)
@@ -257,23 +302,32 @@ struct ContentView: View {
                 .disabled(model.micState != .idle)
             }
         }
+        .labelStyle(NoteActionStyle(compact: typeSize >= .xxLarge))
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private struct NoteActionStyle: LabelStyle {
+        let compact: Bool
+
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(spacing: 6) {
+                configuration.icon
+                if !compact { configuration.title }
+            }
+            .frame(minWidth: 24, minHeight: 24)
+            .accessibilityRepresentation { configuration.title }
+        }
     }
 
     // MARK: Header
 
     private var header: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 10) {
-                    Bead(tone: .clay, size: 20)
-                    Text("bolovaat")
-                        .font(.system(size: 34, weight: .bold))
-                        .foregroundStyle(Brand.ink)
-                }
-                Text("Your voice, on your reader.")
-                    .font(.callout)
-                    .foregroundStyle(Brand.graphite)
-            }
+        HStack(spacing: 10) {
+            Bead(tone: .clay, size: 19)
+            Text("bolovaat")
+                .font(.system(size: 34, weight: .bold, design: .rounded))
+                .foregroundStyle(Brand.ink)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             Button {
                 editing = false
@@ -284,7 +338,6 @@ struct ContentView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Settings")
         }
-        .padding(.top, 8)
     }
 
     // MARK: Reader status
@@ -296,23 +349,33 @@ struct ContentView: View {
             editing = false
             showReader = true
         } label: {
-            HStack(spacing: 14) {
-                Bead(tone: statusTone, size: 13)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(statusTitle)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Brand.ink)
-                    Text(statusDetail)
-                        .font(.footnote)
-                        .foregroundStyle(Brand.graphite)
+            HStack(spacing: 10) {
+                Image(systemName: "ipad")
+                    .font(.body.weight(.medium))
+                    .overlay(alignment: .bottomTrailing) {
+                        if model.isConnected || model.hasSeenReader {
+                            Bead(tone: statusTone, size: 10).offset(x: 4, y: 2)
+                        }
+                    }
+                Text(statusTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                if case .connected(let battery?) = model.link {
+                    Text("\(battery)%")
+                        .font(.footnote.monospacedDigit())
+                        .accessibilityLabel("Battery \(battery) percent")
                 }
-                Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Brand.graphite)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 13)
+            .foregroundStyle(Brand.ink)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .frame(minHeight: 48)
             .frame(maxWidth: .infinity)
             .background(statusTone.base.opacity(0.2),
                         in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -327,23 +390,9 @@ struct ContentView: View {
         case .checking:
             return "Looking for your reader"
         case .offline:
-            return model.hasSeenReader ? "Can't reach the reader" : "Add an e-ink reader"
+            return model.hasSeenReader ? "Reader offline" : "Connect an e-ink reader"
         case .connected:
             return "Reader connected"
-        }
-    }
-
-    private var statusDetail: String {
-        switch model.link {
-        case .checking:
-            return model.host
-        case .offline:
-            return model.hasSeenReader ? "Tap to fix it" : "Optional. Tap to set one up."
-        case .connected(let battery):
-            if let battery {
-                return "\(model.host) · Battery \(battery)%"
-            }
-            return model.host
         }
     }
 
@@ -358,37 +407,67 @@ struct ContentView: View {
     // MARK: The note
 
     private var noteCard: some View {
-        ZStack(alignment: .bottomTrailing) {
-            Group {
-                if model.micState == .idle {
-                    editor
-                } else {
-                    liveText
-                }
+        VStack(spacing: 0) {
+            if model.micState == .idle {
+                editor
+            } else {
+                liveText
             }
-            if model.canUndo && !editing {
-                Button {
-                    model.undoLastPhrase()
-                } label: {
-                    Label("Undo", systemImage: "arrow.uturn.backward")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Brand.ink)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Brand.well, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .padding(12)
-                .accessibilityLabel("Undo the last phrase")
+            if model.micState == .listening {
+                WaveformView(meter: model.meter)
+                    .frame(height: 54)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 10)
+            }
+            if !model.note.isEmpty && !editing {
+                noteFooter
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Brand.card,
-                    in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .background(Brand.card, in: RoundedRectangle(cornerRadius: 26))
+        .clipShape(RoundedRectangle(cornerRadius: 26))
+        .shadow(color: Brand.shadow.opacity(0.06), radius: 10, y: 4)
     }
 
-    /// Editable when the mic is off.
+    /// Keep actions below the scrollable text so the last line stays visible.
+    private var noteFooter: some View {
+        let count = model.note.split(whereSeparator: \.isWhitespace).count
+        return HStack(spacing: 12) {
+            Text(count == 1 ? "1 word" : "\(count) words")
+                .foregroundStyle(Brand.graphite)
+                .monospacedDigit()
+            Spacer(minLength: 0)
+            if model.canUndo {
+                Button(action: model.undoLastPhrase) {
+                    Label("Undo", systemImage: "arrow.uturn.backward")
+                        .frame(minHeight: 44)
+                }
+                .accessibilityLabel("Undo the last phrase")
+            }
+            if model.micState == .idle {
+                Button {
+                    UIPasteboard.general.string = model.note
+                    copied = true
+                } label: {
+                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .frame(minWidth: 68, minHeight: 44)
+                }
+                .sensoryFeedback(.success, trigger: copied) { _, new in new }
+                .task(id: copied) {
+                    guard copied else { return }
+                    try? await Task.sleep(for: .seconds(1.5))
+                    if !Task.isCancelled { copied = false }
+                }
+            }
+        }
+        .font(.footnote.weight(.medium))
+        .labelStyle(NoteActionStyle(compact: typeSize >= .xxLarge))
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .overlay(alignment: .top) { Divider() }
+        .padding(.horizontal, 19)
+        .padding(.bottom, 4)
+    }
+
     private var editor: some View {
         TextEditor(text: $model.note)
             .focused($editing)
@@ -396,18 +475,16 @@ struct ContentView: View {
             .foregroundStyle(Brand.ink)
             .lineSpacing(3)
             .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
             .padding(.horizontal, 14)
-            .padding(.top, 10)
-            .overlay(alignment: .topLeading) {
-                if model.note.isEmpty {
-                    Text("Tap the mic and talk, or type here.")
-                        .font(.title3)
-                        .foregroundStyle(Brand.faint)
-                        .padding(.horizontal, 19)
-                        .padding(.top, 18)
-                        .allowsHitTesting(false)
+            .padding(.vertical, 10)
+            .accessibilityLabel("Note")
+            .overlay {
+                if model.note.isEmpty && !editing {
+                    EmptyNote()
                 }
             }
+            .onChange(of: model.note) { _, _ in copied = false }
     }
 
     /// Read-only while listening: follows the newest words, with the phrase
@@ -416,6 +493,10 @@ struct ContentView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
+                    if model.note.isEmpty && model.partial.isEmpty {
+                        Text(model.micState == .listening ? "Listening…" : micCaptionText)
+                            .foregroundStyle(Brand.graphite)
+                    }
                     if !model.note.isEmpty {
                         Text(model.note)
                     }
@@ -470,29 +551,8 @@ struct ContentView: View {
 
     // MARK: Controls
 
-    private var micWorking: Bool {
-        model.micState == .preparing || model.micState == .stopping
-    }
-
-    private var micLabel: String {
-        switch model.micState {
-        case .idle: return "Start listening"
-        case .preparing: return "Cancel"
-        case .listening: return "Stop listening"
-        case .stopping: return "Finishing"
-        }
-    }
-
     private var controls: some View {
         VStack(spacing: 10) {
-            // The waveform is the microphone's real loudness, so it moves only
-            // when the phone can hear something.
-            if model.micState == .listening {
-                WaveformView(meter: model.meter)
-                    .frame(height: 58)
-                    .padding(.horizontal, 8)
-            }
-
             HStack {
                 Button {
                     editing = true
@@ -504,43 +564,24 @@ struct ContentView: View {
                 .accessibilityLabel("Type")
 
                 Spacer()
-                micButton
+                MicrophoneButton(meter: model.meter, state: model.micState,
+                                 download: model.modelDownload, action: model.toggleMic)
                 Spacer()
 
                 ShareLink(item: model.note) {
                     RoundIcon(symbol: "square.and.arrow.up")
                 }
                 .buttonStyle(.plain)
-                .disabled(model.note.isEmpty)
+                .disabled(model.note.isEmpty || model.micState != .idle)
                 .accessibilityLabel("Share the note")
             }
-            .padding(.horizontal, 26)
+            .padding(.horizontal, 24)
 
             micCaption
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .padding(.top, 4)
         }
-        .padding(.top, 4)
-    }
-
-    private var micButton: some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            model.toggleMic()
-        } label: {
-            ZStack {
-                Bead(tone: .mic, size: 94)
-                if micWorking {
-                    ProgressView()
-                        .tint(.white)
-                } else {
-                    Image(systemName: model.micState == .listening ? "stop.fill" : "mic.fill")
-                        .font(.system(size: 34, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .disabled(model.micState == .stopping)
-        .accessibilityLabel(micLabel)
+        .padding(.top, 8)
     }
 
     @ViewBuilder
@@ -569,7 +610,7 @@ struct ContentView: View {
         case .preparing:
             if let fraction = model.modelDownload {
                 let percent = Int((fraction * 100).rounded())
-                return "Downloading the speech model: \(percent)%. This happens once. Tap to cancel."
+                return "Downloading speech model · \(percent)% · Tap to cancel"
             }
             return "Getting ready. Tap to cancel."
         case .listening:
@@ -665,6 +706,9 @@ struct SavedNotesView: View {
 struct TasksView: View {
     @ObservedObject var model: NoteModel
     @State private var draft = ""
+    @State private var editingID: UUID?
+    @State private var newTitle = ""
+    @State private var confirmClear = false
     @State private var showReader = false
     @FocusState private var adding: Bool
 
@@ -679,8 +723,9 @@ struct TasksView: View {
     /// The line under the title.
     private var summary: String {
         if model.tasks.isEmpty {
-            return "Nothing to do yet"
+            return "Add your first task below"
         }
+        if doneCount == model.tasks.count { return "All done" }
         return "\(doneCount) of \(model.tasks.count) completed"
     }
 
@@ -691,13 +736,13 @@ struct TasksView: View {
                     .padding(.horizontal, 20)
                 List {
                     Section {
+                        addRow
                         ForEach(model.tasks) { task in
                             row(task)
                         }
                         .onDelete { offsets in
                             model.tasks.remove(atOffsets: offsets)
                         }
-                        addRow
                     } footer: {
                         syncNote
                     }
@@ -726,6 +771,23 @@ struct TasksView: View {
                 ReaderSetupView(model: model)
             }
             .sensoryFeedback(.selection, trigger: doneCount)
+            .alert("Edit task", isPresented: Binding(
+                get: { editingID != nil },
+                set: { if !$0 { editingID = nil } }
+            )) {
+                TextField("Task", text: $newTitle)
+                Button("Cancel", role: .cancel) {}
+                Button("Save") {
+                    if let editingID { model.renameTask(editingID, to: newTitle) }
+                }
+                .disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .confirmationDialog("Clear completed tasks?", isPresented: $confirmClear,
+                                titleVisibility: .visible) {
+                Button("Clear completed", role: .destructive) {
+                    withAnimation { model.clearFinishedTasks() }
+                }
+            }
         }
     }
 
@@ -735,8 +797,10 @@ struct TasksView: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .center) {
+                    Bead(tone: .sage, size: 19)
                     Text("Tasks")
-                        .font(.system(size: 34, weight: .bold))
+                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .accessibilityAddTraits(.isHeader)
                         .foregroundStyle(Brand.ink)
                     Spacer()
                     readerChip
@@ -748,9 +812,7 @@ struct TasksView: View {
                     Spacer()
                     if doneCount > 0 {
                         Button("Clear completed") {
-                            withAnimation {
-                                model.clearFinishedTasks()
-                            }
+                            confirmClear = true
                         }
                         .font(.footnote.weight(.semibold))
                     }
@@ -761,6 +823,7 @@ struct TasksView: View {
             }
         }
         .padding(.top, 8)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     /// The reader, in two words. Opens the reader screen.
@@ -789,7 +852,7 @@ struct TasksView: View {
         if model.isConnected {
             return "X4 Pro"
         }
-        return model.hasSeenReader ? "Offline" : "No reader"
+        return model.hasSeenReader ? "Offline" : "Add reader"
     }
 
     private var chipTone: BeadTone {
@@ -811,7 +874,7 @@ struct TasksView: View {
                     .frame(width: doneCount == 0 ? 0 : max(10, geometry.size.width * share))
             }
         }
-        .frame(height: 10)
+        .frame(height: 7)
         .animation(.easeOut(duration: 0.3), value: doneCount)
         .animation(.easeOut(duration: 0.3), value: model.tasks.count)
         .accessibilityElement()
@@ -841,18 +904,47 @@ struct TasksView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(task.t)
         .accessibilityValue(task.d ? "Completed" : "To do")
+        .swipeActions(edge: .leading) {
+            Button {
+                adding = false
+                newTitle = task.t
+                editingID = task.id
+            } label: {
+                Label("Edit", systemImage: "pencil")
+            }
+            .tint(Brand.accent)
+        }
+        // Once a row has any swipe action of its own, SwiftUI stops adding
+        // the Delete that onDelete supplies, so the row brings its own.
+        .swipeActions(edge: .trailing) {
+            Button(role: .destructive) {
+                model.tasks.removeAll { $0.id == task.id }
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
     }
 
     private var addRow: some View {
         HStack(spacing: 16) {
-            Image(systemName: "plus.circle")
-                .font(.system(size: 26, weight: .light))
-                .foregroundStyle(isFull ? Brand.faint : Brand.accent)
-                .onTapGesture {
-                    adding = !isFull
+            Button {
+                if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    adding = true
+                } else {
+                    submitDraft()
                 }
-                .accessibilityHidden(true)
+            } label: {
+                Image(systemName: draft.isEmpty ? "plus.circle" : "plus.circle.fill")
+                    .font(.system(size: 26, weight: .light))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .disabled(isFull)
+            .accessibilityLabel("Add task")
+            .padding(.horizontal, -9)
             TextField(isFull ? "The list is full (40 tasks)" : "Add a task\u{2026}", text: $draft)
+                .foregroundStyle(Brand.ink)
                 .focused($adding)
                 .submitLabel(.return)
                 .onSubmit {
@@ -874,7 +966,7 @@ struct TasksView: View {
             TimelineView(.periodic(from: .now, by: 20)) { context in
                 Text(syncDetail(now: context.date))
                     .font(.footnote)
-                    .foregroundStyle(Brand.faint)
+                    .foregroundStyle(Brand.graphite)
                     .multilineTextAlignment(.center)
             }
         }
@@ -885,6 +977,8 @@ struct TasksView: View {
 
     private var syncTitle: String {
         if model.isConnected {
+            if model.taskSyncFailed { return "Couldn’t sync tasks" }
+            if model.tasksUnsent || model.tasksSyncedAt == nil { return "Syncing tasks…" }
             return "Synced with your reader"
         }
         return model.hasSeenReader ? "Can't reach your reader" : "Kept on this iPhone"
@@ -892,7 +986,7 @@ struct TasksView: View {
 
     private var syncSymbol: String {
         if model.isConnected {
-            return "arrow.triangle.2.circlepath"
+            return model.taskSyncFailed ? "exclamationmark.circle" : "arrow.triangle.2.circlepath"
         }
         return model.hasSeenReader ? "wifi.slash" : "iphone"
     }
@@ -903,6 +997,8 @@ struct TasksView: View {
                 ? "Changes are kept here and sent when it is back."
                 : "Connect a reader and the list shows on its screen too."
         }
+        if model.taskSyncFailed { return "Your tasks are on this iPhone. Retrying automatically." }
+        if model.tasksUnsent { return "Sending your changes to the reader." }
         guard let when = model.tasksSyncedAt else {
             return "Checking the list\u{2026}"
         }
@@ -917,7 +1013,8 @@ struct TasksView: View {
 
     /// Return adds the task and keeps the keyboard up for the next one.
     /// Return on an empty line puts the keyboard away.
-    private func submitDraft() {
+    private func submitDraft(keepKeyboard: Bool = true) {
+        guard !isFull else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         draft = ""
         guard !text.isEmpty else {
@@ -927,17 +1024,119 @@ struct TasksView: View {
         withAnimation {
             model.addTask(text)
         }
-        adding = !isFull
+        adding = keepKeyboard && !isFull
     }
 
     /// Done keeps whatever was typed as a task, then puts the keyboard away.
     private func finishAdding() {
-        withAnimation {
-            model.addTask(draft)    // an empty line adds nothing
-        }
-        draft = ""
+        if adding { submitDraft(keepKeyboard: false) }
         adding = false
         hideKeyboard()
+    }
+}
+
+// MARK: - Microphone
+
+/// Only this control and the waveform observe the audio stream. The rest of
+/// the page doesn't need to lay out again for each microphone buffer.
+private struct MicrophoneButton: View {
+    @ObservedObject var meter: LevelMeter
+    let state: Dictation.State
+    let download: Double?
+    let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var phase
+
+    private var listening: Bool { state == .listening }
+    private var level: CGFloat {
+        guard listening, !reduceMotion else { return 0 }
+        // Hold the peak for about a tenth of a second between audio buffers.
+        return WaveformView.height(meter.levels.suffix(3).max() ?? 0)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                if state == .idle && !reduceMotion && phase == .active {
+                    Circle()
+                        .fill(BeadTone.clay.base.opacity(0.22))
+                        .phaseAnimator([false, true]) { halo, expanded in
+                            halo.scaleEffect(expanded ? 1.27 : 1.11)
+                                .opacity(expanded ? 0.38 : 1)
+                        } animation: { _ in .easeInOut(duration: 2.1) }
+                }
+                if listening {
+                    Circle()
+                        .fill(Brand.accent.opacity(0.14))
+                        .scaleEffect(1.13 + 0.23 * level)
+                    Circle()
+                        .stroke(Brand.accent.opacity(0.36), lineWidth: 1.5)
+                        .scaleEffect(1.10 + 0.14 * level)
+                }
+                Bead(tone: listening ? .recording : .mic, size: 88)
+                    .scaleEffect(1 + 0.055 * level)
+                symbol
+            }
+            .frame(width: 88, height: 88)
+            .contentShape(Circle())
+            .animation(reduceMotion ? nil : .smooth(duration: 0.16), value: level)
+        }
+        .buttonStyle(MicPressStyle())
+        .disabled(state == .stopping)
+        .accessibilityLabel(label)
+        .sensoryFeedback(.impact(weight: .medium), trigger: state) { _, new in
+            new == .preparing || new == .stopping
+        }
+    }
+
+    @ViewBuilder private var symbol: some View {
+        switch state {
+        case .idle, .listening:
+            Image(systemName: listening ? "stop.fill" : "mic.fill")
+                .font(.system(size: listening ? 29 : 34, weight: .semibold))
+                .foregroundStyle(.white)
+                .contentTransition(.symbolEffect(.replace))
+        case .preparing:
+            if let download {
+                Circle()
+                    .stroke(.white.opacity(0.3), lineWidth: 3)
+                    .overlay {
+                        Circle()
+                            .trim(from: 0, to: min(1, max(0, download)))
+                            .stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }
+                    .padding(8)
+                Image(systemName: "xmark")
+                    .font(.title3.bold())
+                    .foregroundStyle(.white)
+            } else {
+                ProgressView().tint(.white)
+            }
+        case .stopping:
+            ProgressView().tint(.white)
+        }
+    }
+
+    private var label: String {
+        switch state {
+        case .idle: return "Start listening"
+        case .preparing: return "Cancel"
+        case .listening: return "Stop listening"
+        case .stopping: return "Finishing"
+        }
+    }
+}
+
+private struct MicPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.92 : 1)
+            .brightness(configuration.isPressed ? -0.06 : 0)
+            .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.32),
+                       value: configuration.isPressed)
     }
 }
 
@@ -1015,6 +1214,7 @@ struct SettingsView: View {
     @ObservedObject var model: NoteModel
     @Environment(\.dismiss) private var dismiss
     @State private var confirmClear = false
+    @State private var confirmReplace = false
 
     private static let privacyURL = URL(string: "https://bolovaat.com/privacy.html")!
     private static let supportURL = URL(string: "https://bolovaat.com/support.html")!
@@ -1061,10 +1261,7 @@ struct SettingsView: View {
 
             Section {
                 Button {
-                    Task {
-                        await model.loadFromReader()
-                        dismiss()
-                    }
+                    confirmReplace = true
                 } label: {
                     Label("Replace with reader note", systemImage: "arrow.left.arrow.right")
                         .foregroundStyle(model.isConnected ? Brand.ink : Brand.graphite)
@@ -1105,6 +1302,15 @@ struct SettingsView: View {
         .background(Brand.paper.ignoresSafeArea())
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("Replace the note on this iPhone with the reader’s copy?",
+                            isPresented: $confirmReplace, titleVisibility: .visible) {
+            Button("Replace note", role: .destructive) {
+                Task {
+                    await model.loadFromReader()
+                    dismiss()
+                }
+            }
+        }
         .confirmationDialog("Clear the note on this iPhone and on the reader?",
                             isPresented: $confirmClear,
                             titleVisibility: .visible) {

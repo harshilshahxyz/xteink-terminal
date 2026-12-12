@@ -82,16 +82,18 @@ The sidebar's **reader mirror** shows the exact image on the e-ink screen, sent 
   <img src="docs/media/app-store/02-tasks.png" width="200" alt="The Tasks tab: 2 of 4 completed, two tasks ticked off, and Synced with your reader">
   <img src="docs/media/app-store/03-reader.png" width="200" alt="The E-ink reader screen: Reader connected, its address, battery at 98% and a strong Wi-Fi signal">
 </p>
-<p align="center"><sub>bolovaat with an X4 Pro connected: Notes, Tasks, and the reader's own screen.</sub></p>
+<p align="center"><sub>bolovaat with an X4 Pro connected: Notes, Tasks, and the reader's own screen. These show version 1.1.</sub></p>
 
 [bolovaat](https://bolovaat.com/) turns the iPhone into the reader's microphone and keyboard. Tap the mic and talk; the words appear on the phone and, a second or two later, on the reader's Notes page. Speech becomes text on the phone itself, so there is no account and nothing goes to a server. It also works with no reader at all, as a place to dictate and keep a note.
 
-- **Notes:** talk or type; a list of fixes handles the names dictation gets wrong.
+- **Notes:** talk or type; a list of fixes handles the names dictation gets wrong. A word count and a Copy button sit under the note.
 - **More than one note:** All notes, Save and New note, the same three controls as the reader, for the notes saved on it.
-- **Tasks:** the reader's task list on your phone. Tick a task on either one and the other follows.
+- **Tasks:** the reader's task list on your phone. Tick a task on either one and the other follows. Swipe a task to edit or delete it.
 - **Finding the reader:** the app looks for it on your Wi-Fi by itself and says what is wrong when it can't reach it.
 
 **Get it:** [bolovaat on the App Store](https://apps.apple.com/us/app/bolovaat/id6844530296), for iPhone on iOS 26 or later. Allow **Microphone** and **Local Network** when the app asks. The first tap on the mic downloads the speech model, which can take a minute. The phone and the reader have to be on the same Wi-Fi.
+
+The source here is version 1.2 (a mic button that moves with your voice, the word count and Copy, editing a task). The App Store has 1.1 until 1.2 is through review.
 
 To build it yourself with Xcode, and for what to do when something goes wrong, see [`iphone-app/README.md`](iphone-app/README.md).
 
