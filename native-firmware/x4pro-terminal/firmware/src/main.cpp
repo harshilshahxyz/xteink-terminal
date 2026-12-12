@@ -2104,9 +2104,13 @@ void drawPenBar() {
     drawButton(x, y, bw, h, "Undo", &FreeSans12pt7b, false, HIT_PEN_UNDO);
     x += bw + gap;
     drawButton(x, y, bw, h, "Clear", &FreeSans12pt7b, false, HIT_PEN_CLEAR);
+    // The one tip worth knowing, up here rather than on the paper: anything
+    // drawn on the paper has to be erased by the first stroke's refresh, which
+    // makes that stroke slow to appear.
     setFontBoth(&FreeSans9pt7b, 1);
     canvas.setTextColor(ink());
-    drawRight("Stylus or finger", W - MARGIN_X, y + h / 2 + 5);
+    drawRight("Stylus or finger.", W - MARGIN_X, y + h / 2 - 5);
+    drawRight("Pen first, then your hand.", W - MARGIN_X, y + h / 2 + 15);
     canvas.drawFastHLine(0, sketchTop() - 2, W, ink());
 }
 
@@ -2126,13 +2130,6 @@ void drawSketch() {
         if (!k) continue;
         if (style.invert) c[i] |= k;
         else c[i] &= ~k;
-    }
-    if (sketchEmpty() && !sleepingRender) {
-        canvas.setTextColor(ink());
-        setFontBoth(&FreeSans12pt7b, 1);
-        drawCentered("Write or draw anywhere below the line.", (sketchTop() + sketchBottom()) / 2 - 8);
-        setFontBoth(&FreeSans9pt7b, 1);
-        drawCentered("A resting hand is ignored once the pen is down.", (sketchTop() + sketchBottom()) / 2 + 24);
     }
 }
 
@@ -2383,11 +2380,11 @@ bool pushCanvas(bool full, bool async) {
 
 // Where the new frame differs from the one on screen: whole rows, and whole
 // bytes (8 pixels) across, as the panel's window wants. False if nothing changed.
-bool findChange(int16_t& x, int16_t& y, int16_t& w, int16_t& h) {
+bool findChange(int16_t& x, int16_t& y, int16_t& w, int16_t& h, int16_t fromRow = 0, int16_t toRow = H) {
     const uint8_t* now = canvas.getBuffer();
     const int16_t rowBytes = W / 8;
     int16_t top = -1, bottom = -1, left = rowBytes, right = -1;
-    for (int16_t r = 0; r < H; r++) {
+    for (int16_t r = fromRow; r < toRow; r++) {
         const uint8_t* a = now + r * rowBytes;
         const uint8_t* b = shownFrame + r * rowBytes;
         if (memcmp(a, b, rowBytes) == 0) continue;
@@ -2422,14 +2419,19 @@ bool quickRefreshReady() {
 }
 
 // Blocking, but short: a few rows scan quickly, and touch keeps being read on
-// its own task meanwhile.
+// its own task meanwhile. Rows outside the window keep what the panel shows, so
+// a change elsewhere that this refresh leaves out (see updateDisplay) is still
+// a change next time, rather than being taken as done.
 bool pushWindow(int16_t x, int16_t y, int16_t w, int16_t h) {
     uint8_t* fb = display.getFrameBuffer();
-    if (!fb || !canvas.getBuffer()) return false;
-    memcpy(fb, canvas.getBuffer(), display.getBufferSize());
+    if (!fb || !canvas.getBuffer() || !shownFrame) return false;
+    const uint32_t rowBytes = W / 8, top = (uint32_t)y * rowBytes, end = (uint32_t)(y + h) * rowBytes;
+    memcpy(fb, shownFrame, top);
+    memcpy(fb + top, canvas.getBuffer() + top, end - top);
+    memcpy(fb + end, shownFrame + end, FRAME_BYTES - end);
     const unsigned long t0 = millis();
     display.displayWindow(x, y, w, h);
-    rememberShown();
+    memcpy(shownFrame, fb, FRAME_BYTES);
     windowRefreshes++;
     Serial.printf("Refresh: window %dx%d at %d,%d in %lu ms\n", w, h, x, y, millis() - t0);
     return true;
@@ -2461,13 +2463,22 @@ void updateDisplay() {
     render();
     if (!full && shownValid) {
         int16_t x, y, w, h;
+        // Ink goes out on its own, over just the paper's rows, so a stroke never
+        // waits for something else that changed at the same time (the clock
+        // ticking over). That goes out on the next pass.
+        if (inking && quickRefreshReady() && findChange(x, y, w, h, sketchTop(), sketchBottom()) &&
+            pushWindow(x, y, w, h)) {
+            fastCount++;
+            dirty = memcmp(canvas.getBuffer(), shownFrame, FRAME_BYTES) != 0;
+            return;
+        }
         if (!findChange(x, y, w, h)) {
             dirty = false;
             return;
         }
         // A running timer stays on the background refresh, so the panel is free between seconds.
         const bool ticking = mode == TIMER && timer.running;
-        if (quickRefreshReady() && !ticking && (inking || h <= H / 2) && pushWindow(x, y, w, h)) {
+        if (quickRefreshReady() && !ticking && h <= H / 2 && pushWindow(x, y, w, h)) {
             fastCount++;
             dirty = false;
             return;
