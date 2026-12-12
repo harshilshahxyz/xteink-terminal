@@ -544,6 +544,8 @@ final class NoteModel: ObservableObject {
             // The reader's timer, and its drawing while the Draw tab is showing.
             guard self.client === client else { return }
             takeTimer(status.timer)
+            let takes = status.sketch?.strokes == true
+            if takes != readerTakesStrokes { readerTakesStrokes = takes }
             sketchRev = status.sketch?.rev
             if watchingSketch && sketchRev != shownSketchRev {
                 await loadSketch()
@@ -981,6 +983,14 @@ final class NoteModel: ObservableObject {
     @Published private(set) var timerState: TimerState = .none
     /// The reader's drawing, once the Draw tab has asked for it.
     @Published private(set) var sketch: UIImage?
+    /// Goes up each time `sketch` is fetched again.
+    @Published private(set) var sketchVersion = 0
+    /// True when the reader's firmware takes strokes drawn on the phone.
+    @Published private(set) var readerTakesStrokes = false
+    /// Strokes drawn here that the reader's page doesn't show yet.
+    @Published private(set) var strokesInFlight = 0
+    private var strokeTask: Task<Void, Never>?  // the last stroke on its way; the next waits for it
+    private var sketchOpened = false            // Draw has been put on the reader's screen for this visit
 
     private var watchingSketch = false
     private var sketchRev: Int?         // the reader's sketch.rev, as last seen
@@ -1029,6 +1039,7 @@ final class NoteModel: ObservableObject {
     /// to date only while it is.
     func watchSketch(_ on: Bool) {
         watchingSketch = on
+        sketchOpened = false
         if on {
             Task { await loadSketch() }
         }
@@ -1042,6 +1053,46 @@ final class NoteModel: ObservableObject {
               let image = UIImage(data: data) else { return }
         sketch = image
         shownSketchRev = rev
+        sketchVersion += 1
+    }
+
+    /// Sends a stroke drawn on the phone to the reader's page. The points are
+    /// in the reader's screen pixels (800 by 480). Strokes go one after
+    /// another, and a long one goes in pieces that undo as one.
+    func draw(_ points: [CGPoint]) {
+        guard isConnected, readerTakesStrokes, !points.isEmpty else { return }
+        let client = self.client
+        let flat = points.flatMap { [Int($0.x.rounded()), Int($0.y.rounded())] }
+        let openFirst = !sketchOpened
+        sketchOpened = true
+        strokesInFlight += 1
+        let before = strokeTask
+        strokeTask = Task { [weak self] in
+            await before?.value
+            var failed = false
+            do {
+                if openFirst {
+                    try await client.sketch("open")     // Draw on the reader's screen
+                }
+                var start = 0
+                while start < flat.count {
+                    let end = min(flat.count, start + 240)
+                    // A piece starts on the last point of the one before, so they meet.
+                    let piece = Array(flat[max(0, start - 2)..<end])
+                    try await client.stroke(piece, join: start > 0)
+                    start = end
+                }
+            } catch {
+                failed = true
+            }
+            guard let self else { return }
+            self.strokesInFlight -= 1
+            guard self.client === client else { return }
+            if failed {
+                self.problem = "The reader didn't take that stroke. Check it is on and try again."
+            }
+            await self.loadSketch()
+        }
     }
 
     /// "clear", "undo" or "open" (show Draw on the reader's screen).

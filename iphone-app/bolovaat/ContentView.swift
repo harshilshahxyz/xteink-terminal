@@ -1770,11 +1770,31 @@ struct TimerView: View {
 
 // MARK: - Draw
 
-/// The reader's drawing. It is made on the reader, with a stylus or a finger;
-/// this tab shows it, and can undo a stroke or clear the page.
+/// The reader's drawing. Draw here with a finger and the stroke goes onto the
+/// reader's page; strokes made on the reader show here too. Undo and Clear
+/// work on the reader's page. A reader on older firmware can't take strokes
+/// from the phone, and then this tab only shows the drawing.
 struct DrawView: View {
     @ObservedObject var model: NoteModel
     @State private var confirmClear = false
+    /// The stroke under the finger, in this view's points.
+    @State private var live: [CGPoint] = []
+    /// Strokes on their way to the reader, in the reader's pixels.
+    @State private var sent: [[CGPoint]] = []
+
+    private var canDraw: Bool {
+        model.isConnected && model.readerTakesStrokes
+    }
+
+    private var hint: String {
+        if !model.isConnected {
+            return "The drawing lives on the reader. Connect the reader to see it."
+        }
+        if canDraw {
+            return "Draw here with a finger and it shows on the reader. What you draw on the reader shows here."
+        }
+        return "Draw on the reader with a stylus or a finger, and the page shows here. To draw from the phone, update the reader's software from the installer page."
+    }
 
     var body: some View {
         NavigationStack {
@@ -1800,9 +1820,7 @@ struct DrawView: View {
                 }
                 .disabled(!model.isConnected)
                 .opacity(model.isConnected ? 1 : 0.5)
-                Text(model.isConnected
-                     ? "Draw on the reader with a stylus or a finger, and the page shows here. The reader can't take strokes from the phone yet."
-                     : "The drawing lives on the reader. Connect the reader to see it.")
+                Text(hint)
                     .font(.footnote)
                     .foregroundStyle(Brand.graphite)
                 Spacer(minLength: 0)
@@ -1828,23 +1846,72 @@ struct DrawView: View {
 
     /// The reader's page, at its own shape: 800 by 480.
     private var page: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color.white)
-            if let image = model.sketch {
-                Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .accessibilityLabel("The drawing on the reader")
-            } else {
-                Text(model.isConnected ? "Fetching the drawing…" : "No reader")
-                    .font(.subheadline)
-                    .foregroundStyle(Color.gray)
+        GeometryReader { geometry in
+            // One of the reader's pixels, in this view's points.
+            let scale = geometry.size.width / 800
+            ZStack {
+                Color.white
+                if let image = model.sketch {
+                    Image(uiImage: image)
+                        .resizable()
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .accessibilityLabel("The drawing on the reader")
+                } else {
+                    Text(model.isConnected ? "Fetching the drawing…" : "No reader")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.gray)
+                }
+                // Ink the reader hasn't shown back yet, and the stroke being made.
+                Path { path in
+                    for stroke in sent {
+                        add(stroke.map { CGPoint(x: $0.x * scale, y: $0.y * scale) }, to: &path)
+                    }
+                    add(live, to: &path)
+                }
+                .stroke(Color.black,
+                        style: StrokeStyle(lineWidth: max(1.5, 5 * scale), lineCap: .round, lineJoin: .round))
             }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard canDraw else { return }
+                        if let last = live.last,
+                           hypot(value.location.x - last.x, value.location.y - last.y) < 1.5 {
+                            return
+                        }
+                        live.append(value.location)
+                    }
+                    .onEnded { _ in
+                        let stroke = live.map { CGPoint(x: $0.x / scale, y: $0.y / scale) }
+                        live = []
+                        guard canDraw, !stroke.isEmpty else { return }
+                        sent.append(stroke)
+                        model.draw(stroke)
+                    }
+            )
         }
         .aspectRatio(800.0 / 480.0, contentMode: .fit)
         .shadow(color: Brand.shadow.opacity(0.06), radius: 8, y: 3)
+        .onChange(of: model.sketchVersion) { _, _ in
+            // The reader's page has come back with everything that was sent.
+            if model.strokesInFlight == 0 {
+                sent = []
+            }
+        }
+    }
+
+    private func add(_ points: [CGPoint], to path: inout Path) {
+        guard let first = points.first else { return }
+        path.move(to: first)
+        if points.count == 1 {
+            path.addLine(to: first)     // a tap leaves a dot
+        }
+        for point in points.dropFirst() {
+            path.addLine(to: point)
+        }
     }
 
     private func tool(_ title: String, symbol: String, run: @escaping () -> Void) -> some View {

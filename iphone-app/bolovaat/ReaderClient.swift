@@ -43,6 +43,8 @@ struct ReaderStatus: Decodable {
     struct Sketch: Decodable {
         /// Changes whenever the drawing changes.
         let rev: Int?
+        /// True on firmware that takes strokes drawn on the phone.
+        let strokes: Bool?
     }
     /// The reader's drawing. Absent on firmware without Draw.
     let sketch: Sketch?
@@ -166,6 +168,13 @@ final class ReaderClient {
     /// POST /sketch: "clear", "undo" or "open" (shows Draw on the reader).
     func sketch(_ command: String) async throws {
         _ = try await post("/sketch", json: [command: true])
+    }
+
+    /// POST /sketch/stroke: a stroke drawn on the phone, as x0, y0, x1, y1...
+    /// in the reader's screen pixels. `join` carries on the stroke before it,
+    /// so a long stroke sent in pieces is one Undo on the reader.
+    func stroke(_ points: [Int], join: Bool) async throws {
+        _ = try await post("/sketch/stroke", json: ["points": points, "join": join])
     }
 
     /// GET /sketch.bmp: the reader's drawing, black on white, 800 by 480.
