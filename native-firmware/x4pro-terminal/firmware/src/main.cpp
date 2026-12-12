@@ -3024,6 +3024,39 @@ void handleSketchPost() {
     handleStatus();
 }
 
+// POST /sketch/stroke {"points":[x0,y0,x1,y1,...],"erase":false,"join":false}
+// A stroke drawn somewhere else (the phone app), in screen pixels. It joins the
+// drawing the way a stroke of the pen does: ink only on the paper, and one
+// step for Undo. "join" continues the stroke before it, so a long stroke sent
+// in pieces is still one Undo.
+void handleSketchStroke() {
+    JsonDocument doc;
+    if (!readJsonBody(doc)) return;
+    JsonArray pts = doc["points"].as<JsonArray>();
+    const size_t n = pts.size() / 2;
+    if (n < 1) {
+        server.send(400, "text/plain", "Expected points\n");
+        return;
+    }
+    if (!ensureSketch()) {
+        server.send(503, "text/plain", "No memory for the drawing\n");
+        return;
+    }
+    const bool erase = doc["erase"] | false;
+    const int16_t r = erase ? ERASER_R : PEN_R;
+    if (!(doc["join"] | false)) pushUndo();
+    int16_t x0 = pts[0] | 0, y0 = pts[1] | 0;
+    inkDisc(x0, y0, r, !erase);
+    for (size_t i = 1; i < n; i++) {
+        const int16_t x1 = pts[2 * i] | 0, y1 = pts[2 * i + 1] | 0;
+        inkLine(x0, y0, x1, y1, r, !erase);
+        x0 = x1;
+        y0 = y1;
+    }
+    sketchChanged();
+    handleStatus();
+}
+
 void handleStatus() {
     readBattery();
     JsonDocument doc;
@@ -3082,6 +3115,7 @@ void handleStatus() {
     tc["dropped"] = touchDropped;
     JsonObject sk = doc["sketch"].to<JsonObject>();
     sk["rev"] = sketchRev;
+    sk["strokes"] = true;  // POST /sketch/stroke
     sk["empty"] = sketchLoaded ? sketchEmpty() : !(libraryReady && LittleFS.exists(SKETCH_FILE));
     JsonObject lj = doc["light"].to<JsonObject>();
     lj["present"] = frontlight.present();
@@ -4160,6 +4194,7 @@ void startServer() {
     server.on("/screen.bmp", HTTP_GET, handleScreen);
     server.on("/sketch.bmp", HTTP_GET, handleSketchGet);
     server.on("/sketch", HTTP_POST, handleSketchPost);
+    server.on("/sketch/stroke", HTTP_POST, handleSketchStroke);
     server.on("/jbm.woff2", HTTP_GET, handleFont);
     server.on("/status", HTTP_GET, handleStatus);
     server.on("/frame", HTTP_POST, handleFrame);

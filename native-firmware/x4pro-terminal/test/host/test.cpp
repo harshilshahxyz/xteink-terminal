@@ -684,6 +684,29 @@ int main() {
         post(handleSketchPost, R"({"clear":true})"); assert(sketchEmpty());
         post(handleSketchPost, R"({"undo":true})"); assert(!sketchEmpty());
 
+        // A stroke from the phone: ink on the paper, one Undo, and a long
+        // stroke sent in two pieces is still one Undo.
+        {
+            post(handleSketchPost, R"({"clear":true})"); assert(sketchEmpty());
+            const uint32_t before = sketchRev;
+            const int16_t y = sketchTop() + 40;
+            char stroke[96];
+            snprintf(stroke, sizeof stroke, "{\"points\":[100,%d,300,%d]}", y, y);
+            post(handleSketchStroke, stroke);
+            assert(sketchRev == before + 1 && !sketchEmpty());
+            assert(server.lastBody.indexOf("\"strokes\":true") > 0);
+            assert(sketchBits[y * 100 + 200 / 8] & (0x80 >> (200 % 8)));   // on the line
+            assert(!(sketchBits[(y + 30) * 100 + 200 / 8] & (0x80 >> (200 % 8))));  // off it
+            snprintf(stroke, sizeof stroke, "{\"join\":true,\"points\":[300,%d,300,%d]}", y, y + 60);
+            post(handleSketchStroke, stroke);
+            assert(sketchBits[(y + 30) * 100 + 300 / 8] & (0x80 >> (300 % 8)));
+            post(handleSketchPost, R"({"undo":true})"); assert(sketchEmpty());   // both pieces go together
+            post(handleSketchStroke, R"({"points":[400,2]})"); assert(sketchEmpty());  // the tool bar takes no ink
+            post(handleSketchPost, R"({"undo":true})");
+            post(handleSketchStroke, R"({"points":[]})"); assert(server.lastCode == 400);
+            post(handleSketchPost, R"({"undo":true})"); assert(!sketchEmpty());  // back to the drawing above
+        }
+
         // Inverted display: white ink on black.
         post(handleStyle, R"({"invert":true})"); render();
         assert((canvas.getBuffer()[200 * 100 + 100 / 8] >> (7 - 100 % 8)) & 1);
